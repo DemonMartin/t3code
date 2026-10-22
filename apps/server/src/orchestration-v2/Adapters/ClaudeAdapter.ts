@@ -5,6 +5,7 @@ import {
   mcpToolResultOutput,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import * as PluginRegistry from "../../plugins/PluginRegistry.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
@@ -6480,6 +6481,7 @@ export interface ClaudeAdapterOptions {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly queryRunner: ClaudeAgentSdkQueryRunnerShape;
+  readonly prepareLaunch?: PluginRegistry.PluginRegistry["Service"]["prepareLaunch"];
   readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   /**
@@ -6544,6 +6546,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
     ) ??
     null;
+  const preparePluginLaunch: PluginRegistry.PluginRegistry["Service"]["prepareLaunch"] =
+    adapterOptions.prepareLaunch ?? ((launch) => Effect.succeed(launch));
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
@@ -15460,6 +15464,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
+          // Resolve extension configuration before closing a usable existing process.
+          const pluginLaunch = yield* preparePluginLaunch({
+            provider: "claudeAgent",
+            purpose: "agent",
+            args: [],
+            environment: adapterOptions.environment,
+            ...(turnInput.runtimePolicy.cwd === null ? {} : { cwd: turnInput.runtimePolicy.cwd }),
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CLAUDE_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          );
+
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -15520,7 +15542,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              adapterOptions.environment,
+              pluginLaunch.environment,
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -17998,6 +18020,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
     const hostEnvironment = yield* HostProcess.Environment;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const queryRunner = yield* ClaudeAgentSdkQueryRunner;
+    const prepareLaunch = yield* PluginRegistry.launchPreparer;
     const serverConfig = yield* ServerConfig.ServerConfig;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
@@ -18023,6 +18046,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       random,
       idAllocator,
       queryRunner,
+      prepareLaunch,
       continuationRequests,
       installationGate,
       ...hooks,
