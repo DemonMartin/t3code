@@ -540,7 +540,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         </ListSection>
       ) : null}
 
-      {repository === undefined ? <PluginThreadRows environmentId={environmentId} threadId={threadId} /> : null}
+      {repository === undefined ? <PluginThreadRows hasRepository={gitStatus.data?.isRepo === true} environmentId={environmentId} threadId={threadId} /> : null}
       {selectedThreadProject && (
         <PluginPanels
           environmentId={environmentId}
