@@ -112,6 +112,8 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { AccountRouteScreen, AccountSheetHost } from "./features/layout/account-presentation";
+import { SettingsPluginPageRouteScreen } from "./features/settings/SettingsPluginPageRouteScreen";
+
 import { SettingsPluginsRouteScreen } from "./features/settings/SettingsPluginsRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -308,6 +310,11 @@ const SETTINGS_SCREENS = {
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
     options: settingsPage(),
+  }),
+  SettingsPluginPage: createNativeStackScreen({
+    screen: SettingsPluginPageRouteScreen,
+    linking: "settings/extensions/:environmentId/:pluginId/:viewId",
+    options: settingsPage("Extension"),
   }),
   SettingsPlugins: createNativeStackScreen({
     screen: SettingsPluginsRouteScreen,
