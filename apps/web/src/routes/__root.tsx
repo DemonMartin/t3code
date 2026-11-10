@@ -23,6 +23,7 @@ import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDia
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+import { PluginActionDialogHost } from "../components/plugins/PluginThreadItems";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
@@ -248,6 +249,7 @@ function RootRouteBranch() {
           {appShell}
         </FirstRunGate>
       )}
+      <PluginActionDialogHost />
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
     </>
