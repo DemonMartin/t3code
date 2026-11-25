@@ -74,6 +74,8 @@ vi.mock("../state/threadHandoff", () => ({
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+// The real module reaches the UI through the server state; no sandbox is stopped here.
+vi.mock("../state/managedEnvironmentWake", () => ({ managedEnvironmentStatusAtom: () => null }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");

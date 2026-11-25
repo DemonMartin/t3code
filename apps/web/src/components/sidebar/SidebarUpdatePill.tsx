@@ -439,7 +439,9 @@ function SidebarUpdateControl() {
   );
 
   let control: ReactNode = null;
-  if (isElectron || runsEverything || isRunningEverything) {
+  // The confirmation re-checks every machine, so what there is to update can briefly be nothing
+  // while it is open; it must stay mounted until it closes.
+  if (isElectron || runsEverything || isRunningEverything || isConfirmingEverything) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}
