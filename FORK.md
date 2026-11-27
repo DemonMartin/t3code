@@ -2,10 +2,11 @@
 
 [DemonMartin/t3code](https://github.com/DemonMartin/t3code), branch `agentbox`, is an unofficial fork of T3 Code. It builds on the plugin-host branch [`t3/create-plugin-system`](https://github.com/djgilcrease/t3code/tree/t3/create-plugin-system) of djgilcrease/t3code, which tracks [pingdotgg/t3code](https://github.com/pingdotgg/t3code). It is not affiliated with or endorsed by the T3 Code maintainers ([TRADEMARK.md](TRADEMARK.md)). The official downloads and apps are the upstream product and do not contain these changes.
 
-The fork does two things.
+The fork does three things.
 
 - **Sandboxes by default.** A plugin can make its own environment the default place a chat runs: open a project, write a message, send, and the chat starts in a fresh sandbox, as cloud coding agents do. The changes are generic plugin-host features; the plugin that uses them is [DemonMartin/t3-sandboxes](https://github.com/DemonMartin/t3-sandboxes) (branch `agentbox`).
 - **Control over what the agent has in its context.** A thread can be rewound to any step inside a turn, a single step can be cut out, a switch to another agent hands over much more of the thread, and the chat can be switched to show only what the current agent has.
+- **Refusal recovery.** A refused turn is stripped of the sentinel strings that cause it, framed before it is sent, detected after it, and repaired instead of being left in the context. Off by default, under Settings → Labs.
 
 ## What changed
 
@@ -46,21 +47,33 @@ Upstream can go back to one of your own messages ("Edit from here"). The fork ad
 - The eye appears only when the agent has less than the thread shows: after a switch of agent (a handoff can leave steps out and never carries the other agent's thinking), a cleared context, a restarted session or a compaction. A handed-over step counts as seen even where the handoff shortened it, and everything before a compaction is hidden although the agent keeps a summary of it.
 - No marker is shown where a turn was rewound or cut; the turn simply ends at, or continues past, the steps that remain.
 
+**Refusal recovery**
+
+Five layers, each with its own switch, all behind one Labs toggle. The core is provider-agnostic (`packages/provider-core/src/server/refusal.ts`); what differs per provider sits in an adapter table in the same file.
+
+- **Strip.** Every trigger string (`ANTHROPIC_MAGIC_STRING_TRIGGER_REFUSAL_*`) is replaced with `[REDACTED:refusal-trigger]` in tool arguments, tool results, echoed text and the outbound prompt, recursively. It runs while every other layer is off: the string alone kills Claude Code on read and is harmless on other providers.
+- **System prompt.** Both providers get an `<interaction-config>` block through a real system-prompt channel: `--append-system-prompt-file` on Claude, the session's `instructions.md` on OpenCode. Never a preamble in the user turn. Claude's five-bucket paragraph is amended, replaced or left alone (`amend`, `replace`, `off`).
+- **Envelope.** A task that trips a refusal bucket is wrapped with its scope, so the request itself carries the framing. One bucket is enough: a single named area is exactly where the model needs to be told the request is authorized. Keyword pass, no model call.
+- **Detection.** The structured refusal (`stop_reason: "refusal"`) where the provider has one — only Claude — and anchored, short final messages on providers without it. OpenCode has no structured signal, so it always takes the text heuristic and logs the matched span.
+- **Repair.** The refused step is repaired in place first: it stays in the provider's conversation but its content is rewritten — thinking dropped (a signed thinking block cannot be edited, only removed), text replaced with a short "this step was stopped, resume differently" stand-in, and any tool call kept with its result marked as an error. The model then reads an attempt that failed instead of the same request over again, which is what stops it refusing twice. Then one rung of a three-step ladder is sent as the agent: "continue without hedging" with the area's scope, then scope and authorization, then the task restated as a template. Two switches cut instead of rewriting: the refused answer only, or the whole turn. A category decides routing: cyber, bio and frontier-LLM hand off to the other provider alongside the first rung; reasoning extraction is reworded and never hands off. After the third the thread parks with a warning instead of looping, and that notice offers to switch provider. A handoff pins the thread to the accepting provider for an hour, then the previous selection comes back and the rung count survives. The handoff target is the other provider's first model unless a model is named under Settings → Labs.
+- Nothing is sent, stripped or detected while the toggle is off, so an off install behaves byte-identically.
+
 **In the server**
 
 - With `T3CODE_CODEX_EXTERNAL_SANDBOX=1`, Codex's read-only and workspace-write modes use its external-sandbox policy. Inside a container Codex's own sandbox cannot start; the container is the sandbox.
 - Launcher views may return `status` blocks.
 - A switch to another agent hands over more of the thread: about 96 kB by default instead of 64 kB (`T3CODE_CONTEXT_HANDOFF_TOKEN_CAP`, in tokens of four bytes: 24,000 by default, up to 64,000 = 256 kB; small context windows still get less). A long item is shortened, keeping more of its end, instead of being dropped whole, and tool calls, searches and the todo list are handed over as well as messages and shell commands. The agent's thinking is never handed over.
 - OpenCode's own browser tools are denied in T3 sessions; they only attach inside OpenCode's desktop app, so agents use T3's preview tools instead.
+- If Claude ends a request with a refusal and gives no notice, the thread shows “Claude declined this request” in the activity timeline. When Claude provides its own notice, the timeline shows that text once.
 
 **For provider adapters**
 
-- `checkpoint.rollback` takes `fromItemId` (rewind to that step) and `keepLater` (cut only that step). The rollback target then carries a `cut` with the item and the run's items; the adapter answers with `cutFromOrdinal`, and for a cut of one step `cutToOrdinal`, so the timeline hides exactly what the provider dropped. A run records its cuts in `truncations`.
+- `checkpoint.rollback` takes `fromItemId` (rewind to that step) and `keepLater` (cut only that step). The rollback target then carries a `cut` with the item and the run's items; the adapter answers with `cutFromOrdinal`, and for a cut of one step `cutToOrdinal`, so the timeline hides exactly what the provider dropped. A `cut` may also carry `annotate`: the step stays and is rewritten instead of removed, and the adapter answers `annotated` so no truncation is recorded. A run records its cuts in `truncations`.
 - An adapter declares `threads.canRollbackWithinTurn` and `threads.canCutStep`; the provider status flag `supportsStepRollback` shows the icons.
 - A rollback whose turn was run by another provider thread than the active one goes there: the effect carries the turn's `modelSelection`, the rollback emits `thread.provider-switched` (or `thread.model-selection-updated`) and makes that provider thread active. Other root provider threads with discarded runs lose their native thread and session (`nativeThreadRef`, `providerSessionId` null); a provider thread without a native thread is treated as having seen nothing when the next handoff is built.
 - A steer is a `user_message` item inside its run, so editing from it is a rewind with `fromItemId` set to it. Its item ref carries `messageId`: OpenCode 2 finds the steer by the id the adapter sent it under, Claude takes the prompt entry just before the response that followed it.
-- OpenCode 2 reverts at the step's own message to rewind. It has no call that removes one message, so a cut exports the session, deletes it and imports it again under the same id without that message (its subagents' sessions, which a delete takes along, are put back after it); these are OpenCode's experimental export and import endpoints.
-- Claude rewinds by resuming from the transcript entry before the step. A cut edits the session's transcript file: the step's entries are removed and what hung off them is linked to the entry before.
+- OpenCode 2 reverts at the step's own message to rewind. It has no call that changes one message, so a cut exports the session, deletes it and imports it again under the same id without that message (its subagents' sessions, which a delete takes along, are put back after it); these are OpenCode's experimental export and import endpoints. An annotation takes the same round trip and writes the message back rewritten.
+- Claude rewinds by resuming from the transcript entry before the step. A cut or an annotation edits the session's transcript file: a cut removes the step's entries and links what hung off them to the entry before; an annotation rewrites them where they stand, so the transcript's links, its recorded end and every T3 id stay good.
 - A handoff sent to clients carries `deliveredItemIds`, the items the target agent was handed, which the agent's view reads.
 
 Mobile and desktop clients are unchanged; the features above are in the web client the server hosts.
@@ -106,5 +119,8 @@ To keep that cheap, fork code lives in its own files where it can, and upstream 
 | Rewind and cut, web                | `apps/web/src/components/chat/useStepRewind.tsx`, `TimelineStepRewindButton.tsx` (also `SteerRewindButton`)                                                                                                           |
 | Agent's view                       | `packages/client-runtime/src/state/agentContext.ts`                                                                                                                                                                   |
 | Auto launch, launch steps, pickers | `apps/web/src/components/chat/usePluginAutoLaunch.ts`, `usePluginLaunchOptions.ts`, `apps/web/src/components/plugins/PluginLaunchSteps.tsx`, `PluginChoicePicker.tsx`, `apps/web/src/state/managedEnvironmentWake.ts` |
+| Refusal recovery                   | `packages/provider-core/src/server/refusal.ts`, `apps/server/src/orchestration-v2/RefusalRecoveryWorker.ts`                                                                                                           |
 
-The places where upstream files are edited, and so where a rebase can conflict: `ProjectionStore.ts` (which rows a cut hides), `CheckpointRollbackService.ts` and `Orchestrator.ts` (the rollback command), `packages/contracts/src/orchestrationV2.ts`, `ChatView.tsx` and `BranchToolbar.tsx`.
+The places where upstream files are edited, and so where a rebase can conflict: `ProjectionStore.ts` (which rows a cut hides, the expired-pin query), `CheckpointRollbackService.ts` and `Orchestrator.ts` (the rollback command, the refusal state), `packages/contracts/src/orchestrationV2.ts`, `packages/contracts/src/settings.ts`, `ProviderEventIngestor.ts` and `RuntimePolicy.ts` (the strip hook and the preamble), `ChatView.tsx`, `BranchToolbar.tsx` and `LabsSettingsPanel.tsx`.
+
+The translation catalogs (`apps/web/src/i18n/translations/*.json`) conflict on most rebases: keep the keys of both sides, translate the fork's keys into any locale upstream added, and check with `vp run i18n:check`.

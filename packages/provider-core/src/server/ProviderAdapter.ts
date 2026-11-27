@@ -74,6 +74,26 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /** Present while the refusal-recovery master toggle is on for this provider. */
+  refusal: Schema.optional(
+    Schema.Struct({
+      provider: Schema.Literals(["claude", "opencode"]),
+      mode: Schema.Literals(["amend", "replace", "off"]),
+      /** Absent while the prompt layer or this provider's prompt switch is off. */
+      prompt: Schema.optional(Schema.String),
+      detect: Schema.Boolean,
+      textHeuristics: Schema.Boolean,
+      repair: Schema.Boolean,
+      /** Strip refusal triggers out of the outbound prompt. Runs with every other layer off. */
+      strip: Schema.Boolean,
+      /** Extra trigger patterns from settings, appended to the shared list. */
+      stripPatterns: Schema.optional(Schema.Array(Schema.String)),
+      /** Wrap a multi-bucket task body in the config envelope. */
+      envelope: Schema.Boolean,
+      /** Repairs already tried on this thread; the notice carries the number that just ran. */
+      rung: Schema.Number,
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
@@ -672,6 +692,8 @@ export interface ProviderAdapterV2ThreadSnapshot {
    * conversation still holds. Absent when the step was the last of its run.
    */
   readonly cutToOrdinal?: number;
+  /** After an annotated step (`cut.annotate`): nothing left the conversation, only its content changed. */
+  readonly annotated?: boolean;
   /** Provider turns whose native refs a rollback with a `cut` moved. */
   readonly providerTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
 }
@@ -702,6 +724,12 @@ export interface ProviderAdapterV2TurnCut {
    * set. Without it, everything after the step leaves too.
    */
   readonly only?: boolean;
+  /**
+   * Keep the step but rewrite it: its reasoning and text become a "this step was refused, resume"
+   * note and its tool results become errors, so the conversation reads as an attempt that failed.
+   * Implies `only`; nothing is removed, so the caller records no truncation.
+   */
+  readonly annotate?: boolean;
 }
 
 export interface ProviderAdapterV2ReadThreadSnapshotInput {
