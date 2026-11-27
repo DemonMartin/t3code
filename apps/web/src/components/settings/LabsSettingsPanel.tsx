@@ -1,4 +1,7 @@
 import { msg } from "gt-react";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { useEnvironmentProviders } from "../../state/environments";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
@@ -6,6 +9,9 @@ import {
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
+  ModelSelection,
+  ProviderInstanceId,
+  type RefusalRecoverySettings,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -44,6 +50,7 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <RefusalRecoveryRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -221,6 +228,432 @@ function WorkflowsRow() {
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
         />
+      }
+    />
+  );
+}
+
+export function RefusalRecoveryRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const recovery = settings.refusalRecovery;
+  const update = (next: Partial<typeof recovery>) =>
+    updateSettings({ refusalRecovery: { ...recovery, ...next } });
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("refusal-recovery")}
+      settingKeys={["refusalRecovery"]}
+      description={gt`Work around a provider refusing a request: strip its trigger strings, steer the system prompt and the task framing, then repair a refusal in place and continue. Off sends exactly what this server sent before.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["refusalRecovery"]}
+          checked={recovery.enabled}
+          onCheckedChange={(checked) => update({ enabled: Boolean(checked) })}
+          aria-label={gt`Refusal recovery`}
+        />
+      }
+    >
+      {recovery.enabled ? (
+        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+          <RefusalStripRow recovery={recovery} update={update} />
+          <RefusalPromptRow recovery={recovery} update={update} />
+          <RefusalEnvelopeRow recovery={recovery} update={update} />
+          <RefusalDetectionRow recovery={recovery} update={update} />
+          <RefusalRepairRow recovery={recovery} update={update} />
+          <RefusalProviderRow recovery={recovery} update={update} />
+        </div>
+      ) : null}
+    </SettingsRow>
+  );
+}
+
+type RefusalSettings = RefusalRecoverySettings;
+type RefusalSettingsUpdate = (next: Partial<RefusalSettings>) => void;
+
+const REFUSAL_OVERRIDE_MODES = [
+  ["amend", msg("Amend")],
+  ["replace", msg("Replace")],
+  ["off", msg("Off")],
+] as const;
+
+const REFUSAL_CUT_MODES = [
+  ["annotate", msg("Rewrite the refused step")],
+  ["drop-refusal-only", msg("Drop the refused answer")],
+  ["drop-whole-turn", msg("Drop the whole turn")],
+] as const;
+
+function RefusalStripRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const enabled = props.recovery.strip.enabled;
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-strip")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Replace refusal trigger strings with a placeholder in prompts and tool output. Runs on its own, with every other layer off.`}
+      resetAction={
+        enabled ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset stripping to default`}
+            onClick={() => props.update({ strip: { ...props.recovery.strip, enabled: true } })}
+          />
+        )
+      }
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) =>
+            props.update({ strip: { ...props.recovery.strip, enabled: Boolean(checked) } })
+          }
+          aria-label={gt`Strip refusal trigger strings`}
+        />
+      }
+    />
+  );
+}
+
+function RefusalPromptRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const prompt = props.recovery.promptOverride;
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-prompt")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Tell the model, in its system prompt, that this machine is an authorized fixture and that it should answer instead of hedging. Replace drops the provider's own refusal paragraph.`}
+      resetAction={
+        prompt.enabled && prompt.mode === "amend" ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset prompt steering to default`}
+            onClick={() =>
+              props.update({ promptOverride: { ...prompt, enabled: true, mode: "amend" } })
+            }
+          />
+        )
+      }
+      control={
+        <div className="flex items-center gap-2">
+          <Select
+            value={prompt.mode}
+            disabled={!prompt.enabled}
+            onValueChange={(mode) => {
+              if (mode !== null) props.update({ promptOverride: { ...prompt, mode } });
+            }}
+          >
+            <SelectTrigger
+              aria-label={gt`Prompt steering mode`}
+              size="sm"
+              className="w-full sm:w-40"
+            >
+              <SelectValue>
+                {m(REFUSAL_OVERRIDE_MODES.find(([mode]) => mode === prompt.mode)?.[1])}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {REFUSAL_OVERRIDE_MODES.map(([mode, label]) => (
+                <SelectItem key={mode} hideIndicator value={mode}>
+                  {m(label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <Switch
+            checked={prompt.enabled}
+            onCheckedChange={(checked) =>
+              props.update({ promptOverride: { ...prompt, enabled: Boolean(checked) } })
+            }
+            aria-label={gt`Steer the system prompt`}
+          />
+        </div>
+      }
+    />
+  );
+}
+
+function RefusalEnvelopeRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const enabled = props.recovery.envelope.enabled;
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-envelope")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Wrap a request that trips a refusal area in a short scope block, so the model sees what is being asked and why.`}
+      resetAction={
+        enabled ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset task framing to default`}
+            onClick={() => props.update({ envelope: { enabled: true } })}
+          />
+        )
+      }
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => props.update({ envelope: { enabled: Boolean(checked) } })}
+          aria-label={gt`Frame refusal-area requests`}
+        />
+      }
+    />
+  );
+}
+
+function RefusalDetectionRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const detection = props.recovery.detection;
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-detection")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Notice a refusal in the thread and log what matched. Detection alone only reports; it repairs nothing.`}
+      resetAction={
+        detection.enabled && detection.textHeuristics ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset refusal detection to default`}
+            onClick={() => props.update({ detection: { enabled: true, textHeuristics: true } })}
+          />
+        )
+      }
+      control={
+        <Switch
+          checked={detection.enabled}
+          onCheckedChange={(checked) =>
+            props.update({ detection: { ...detection, enabled: Boolean(checked) } })
+          }
+          aria-label={gt`Detect refusals`}
+        />
+      }
+    >
+      {detection.enabled ? (
+        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+          <SettingsRow
+            {...searchableSetting("refusal-text-heuristics")}
+            className="px-0 py-2 sm:px-0"
+            description={gt`On providers without a structured refusal signal, also treat a short message anchored on a refusal phrase as one.`}
+            control={
+              <Switch
+                checked={detection.textHeuristics}
+                onCheckedChange={(checked) =>
+                  props.update({ detection: { ...detection, textHeuristics: Boolean(checked) } })
+                }
+                aria-label={gt`Text heuristics`}
+              />
+            }
+          />
+        </div>
+      ) : null}
+    </SettingsRow>
+  );
+}
+
+function RefusalRepairRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const repair = props.recovery.repair;
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-repair")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Keep the refused step but rewrite it: its text becomes a short stand-in, its tool results become errors, and the agent continues from there instead of starting over.`}
+      resetAction={
+        repair.enabled && repair.cutMode === "annotate" ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset refusal repair to default`}
+            onClick={() =>
+              props.update({ repair: { ...repair, enabled: true, cutMode: "annotate" } })
+            }
+          />
+        )
+      }
+      control={
+        <div className="flex items-center gap-2">
+          <Select
+            value={repair.cutMode}
+            disabled={!repair.enabled}
+            onValueChange={(cutMode) => {
+              if (cutMode !== null) props.update({ repair: { ...repair, cutMode } });
+            }}
+          >
+            <SelectTrigger
+              aria-label={gt`What a repair does with the refused step`}
+              size="sm"
+              className="w-full sm:w-52"
+            >
+              <SelectValue>
+                {m(REFUSAL_CUT_MODES.find(([mode]) => mode === repair.cutMode)?.[1])}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {REFUSAL_CUT_MODES.map(([mode, label]) => (
+                <SelectItem key={mode} hideIndicator value={mode}>
+                  {m(label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <Switch
+            checked={repair.enabled}
+            onCheckedChange={(checked) =>
+              props.update({ repair: { ...repair, enabled: Boolean(checked) } })
+            }
+            aria-label={gt`Repair refusals`}
+          />
+        </div>
+      }
+    >
+      {repair.enabled ? (
+        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+          <RefusalHandoffRow repair={repair} update={props.update} />
+        </div>
+      ) : null}
+    </SettingsRow>
+  );
+}
+
+/**
+ * Where a handoff goes. Left alone, the other provider's first model is used, which is the
+ * first model of the first enabled instance of it.
+ */
+function RefusalHandoffRow(props: {
+  readonly repair: RefusalSettings["repair"];
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const settings = useScopedSettings();
+  // The row also renders outside a settings page (tests, embedded panels), so the scope is optional.
+  const scope = useOptionalSettingsScope();
+  const providersByEnvironment = useEnvironmentProviders();
+  const environment = scope?.environment ?? null;
+  const providers =
+    (environment?.serverConfig
+      ? providersByEnvironment.get(environment.environmentId)
+      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const entries = providerInstanceEntriesFor(
+    providers,
+    settings,
+    scope?.target?.projectId ?? null,
+  ).filter((entry) => entry.enabled && entry.isAvailable);
+  const chosen = props.repair.handoffModelSelection;
+  const optionOf = (instanceId: string, model: string) => `${instanceId}\u0000${model}`;
+  const options = entries.flatMap((entry) =>
+    entry.models.map((model) => ({
+      value: optionOf(entry.instanceId, model.slug),
+      label: `${entry.displayName} · ${model.slug}`,
+    })),
+  );
+  const chosenOption = options.find(
+    (option) => option.value === optionOf(chosen?.instanceId ?? "", chosen?.model ?? ""),
+  );
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-handoff")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`The model the third rung hands off to. Left unset, it is the other provider's first model; the thread returns to its previous model when the hour is up.`}
+      resetAction={
+        chosen === null ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset handoff model to default`}
+            onClick={() =>
+              props.update({ repair: { ...props.repair, handoffModelSelection: null } })
+            }
+          />
+        )
+      }
+      control={
+        <Select
+          value={chosenOption?.value ?? ""}
+          onValueChange={(next) => {
+            if (next === null) return;
+            if (next === "") {
+              props.update({ repair: { ...props.repair, handoffModelSelection: null } });
+              return;
+            }
+            const separator = next.indexOf("\u0000");
+            props.update({
+              repair: {
+                ...props.repair,
+                handoffModelSelection: ModelSelection.make({
+                  instanceId: ProviderInstanceId.make(next.slice(0, separator)),
+                  model: next.slice(separator + 1),
+                }),
+              },
+            });
+          }}
+        >
+          <SelectTrigger aria-label={gt`Handoff model`} size="sm" className="w-full sm:w-52">
+            <SelectValue>{chosenOption?.label ?? m("Other provider's first model")}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem hideIndicator value="">
+              {m("Other provider's first model")}
+            </SelectItem>
+            {options.map((option) => (
+              <SelectItem key={option.value} hideIndicator value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function RefusalProviderRow(props: {
+  readonly recovery: RefusalSettings;
+  readonly update: RefusalSettingsUpdate;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const providers = props.recovery.providers;
+  const setProvider = (provider: string, enabled: boolean) =>
+    props.update({ providers: { ...providers, [provider]: { ...providers[provider], enabled } } });
+  return (
+    <SettingsRow
+      {...searchableSetting("refusal-providers")}
+      className="px-0 py-2 sm:px-0"
+      description={gt`Every layer above applies to both. Turn one off to leave that provider alone.`}
+      control={
+        <div className="flex items-center gap-3">
+          {(
+            [
+              ["claude", "Claude Code"],
+              ["opencode", "OpenCode"],
+            ] as const
+          ).map(([provider, label]) => (
+            <label key={provider} className="flex items-center gap-1.5 text-xs">
+              {label}
+              <Switch
+                checked={providers[provider]?.enabled !== false}
+                onCheckedChange={(checked) => setProvider(provider, Boolean(checked))}
+                aria-label={gt`Refusal recovery in ${{ provider: label }}`}
+              />
+            </label>
+          ))}
+        </div>
       }
     />
   );
