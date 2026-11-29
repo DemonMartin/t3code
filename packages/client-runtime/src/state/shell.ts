@@ -892,24 +892,42 @@ export function createEnvironmentShellAtoms<R, E>(
     E
   >,
 ) {
-  const stateAtom = Atom.family((environmentId: EnvironmentId) =>
+  const syncedStateAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(shellStateChanges(environmentId), {
       initialValue: EMPTY_SHELL_STATE,
     }),
   );
 
-  const stateValueAtom = Atom.family((environmentId: EnvironmentId) => {
-    // Memoized so an unchanged state and overlay keep one object for the views.
-    let previous: readonly [EnvironmentShellState, unknown, EnvironmentShellState] | null = null;
-    return Atom.make((get) => {
-      const state = AsyncResult.getOrElse(get(stateAtom(environmentId)), () => EMPTY_SHELL_STATE);
+  // Every reader sees another party's newer rows while this client is not connected (see
+  // shellOverlay.ts). Memoized so an unchanged state and overlay keep one object for the views.
+  const stateAtom = Atom.family((environmentId: EnvironmentId) => {
+    type Result = Atom.Type<ReturnType<typeof syncedStateAtom>>;
+    let previous: {
+      readonly result: Result;
+      readonly overlay: unknown;
+      readonly mapped: Result;
+    } | null = null;
+    return Atom.make((get): Result => {
+      const result = get(syncedStateAtom(environmentId));
       const overlay = get(environmentShellOverlaysAtom).get(environmentId);
-      if (previous !== null && previous[0] === state && previous[1] === overlay) return previous[2];
-      const next = withShellOverlay(state, overlay);
-      previous = [state, overlay, next];
-      return next;
-    }).pipe(Atom.withLabel(`environment-shell-state-value:${environmentId}`));
+      if (previous !== null && previous.result === result && previous.overlay === overlay)
+        return previous.mapped;
+      let mapped: Result = result;
+      if (overlay !== undefined) {
+        const state = AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE);
+        const next = withShellOverlay(state, overlay);
+        if (next !== state) mapped = AsyncResult.success(next);
+      }
+      previous = { result, overlay, mapped };
+      return mapped;
+    }).pipe(Atom.withLabel(`environment-shell-state:${environmentId}`));
   });
+
+  const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(get(stateAtom(environmentId)), () => EMPTY_SHELL_STATE),
+    ).pipe(Atom.withLabel(`environment-shell-state-value:${environmentId}`)),
+  );
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);
 
