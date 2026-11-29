@@ -29,15 +29,19 @@ export function createPluginSummaryAtoms(input: {
     readonly input: { readonly pluginId: string; readonly viewId: string };
   }) => AtomType.Atom<AsyncResult.AsyncResult<PluginView, unknown>>;
 }) {
-  /** One row per connected environment; a catalog that is still loading is null. */
+  // The last catalog each environment answered. A plugin's change reloads its catalog; until the
+  // new one arrives the old one stands, so launchers and their open pickers do not blink away.
+  const lastCatalogs = new Map<EnvironmentId, PluginCatalog>();
+  /** One row per connected environment; a catalog that has never loaded is null. */
   const pluginCatalogsAtom = Atom.make((get) =>
-    get(input.connectedEnvironmentIdsAtom).map((environmentId) => ({
-      environmentId,
-      catalog: AsyncResult.getOrElse(
+    get(input.connectedEnvironmentIdsAtom).map((environmentId) => {
+      const loaded = AsyncResult.getOrElse(
         get(input.pluginCatalog({ environmentId, input: {} })),
         () => null,
-      ),
-    })),
+      );
+      if (loaded !== null) lastCatalogs.set(environmentId, loaded);
+      return { environmentId, catalog: loaded ?? lastCatalogs.get(environmentId) ?? null };
+    }),
   );
   /**
    * Toned status items per environment, for thread rows. Read once per environment and kept
