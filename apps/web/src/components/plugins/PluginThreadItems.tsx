@@ -156,8 +156,14 @@ function PluginThreadView({
   const busy = usePluginActionRun((state) => state.run?.phase === "running");
   const gt = useGT();
   // Adds an entry to a status action's list; the plugin's refreshed view then offers it.
-  const createChoice = async (create: PluginChoiceCreate, input: PluginInput) => {
-    const command = plugin.commands.find((candidate) => candidate.id === create.command);
+  const createChoice = async (
+    create: PluginChoiceCreate,
+    input: PluginInput,
+    commandId?: string,
+  ) => {
+    const command = plugin.commands.find(
+      (candidate) => candidate.id === (commandId ?? create.command),
+    );
     if (!command) return gt("The plugin command failed. Try again.");
     const outcome = await runAtomCommand(
       appAtomRegistry,
@@ -214,7 +220,11 @@ function PluginStatusItem({
   plugin: Entry;
   busy: boolean;
   onPress: (action: PluginStatusAction, choice?: string) => void;
-  onCreate: (create: PluginChoiceCreate, input: PluginInput) => Promise<string | null>;
+  onCreate: (
+    create: PluginChoiceCreate,
+    input: PluginInput,
+    command?: string,
+  ) => Promise<string | null>;
 }) {
   const label =
     block.label === undefined ? null : (
@@ -266,7 +276,11 @@ function PluginStatusActionButton({
   plugin: Entry;
   busy: boolean;
   onPress: (action: PluginStatusAction, choice?: string) => void;
-  onCreate: (create: PluginChoiceCreate, input: PluginInput) => Promise<string | null>;
+  onCreate: (
+    create: PluginChoiceCreate,
+    input: PluginInput,
+    command?: string,
+  ) => Promise<string | null>;
 }) {
   const command = plugin.commands.find((candidate) => candidate.id === action.command);
   const catalogs = useAtomValue(pluginCatalogsAtom);
@@ -296,7 +310,11 @@ function PluginStatusActionButton({
         disabled={disabled}
         // The list shows the plugin's value: a pick runs the command, whose result refreshes it.
         onPick={(value) => onPress(action, value)}
-        create={create ? { form: create, save: (input) => onCreate(create, input) } : undefined}
+        create={
+          create
+            ? { form: create, save: (input, command) => onCreate(create, input, command) }
+            : undefined
+        }
         trigger={<ThreadDetailsControl size="xs" variant="ghost" part="meta" />}
       >
         {choice.options.find((option) => option.value === choice.value)?.label ?? choice.value}

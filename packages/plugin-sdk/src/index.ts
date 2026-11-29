@@ -71,6 +71,13 @@ export const PluginChoiceOption = Schema.Struct({
   label: Label,
   value: Label,
   description: Schema.optionalKey(Label),
+  /**
+   * The list's create form filled in for this entry: offered as Edit, and saved through the
+   * create command with `previous` set to this entry's value.
+   */
+  edit: Schema.optionalKey(PluginInput),
+  /** Offered as Remove when the list names a `remove` command. */
+  removable: Schema.optionalKey(Schema.Boolean),
 });
 export type PluginChoiceOption = typeof PluginChoiceOption.Type;
 /** Lets the user add an entry to a list: a small form whose values are sent to `command`. */
@@ -79,6 +86,10 @@ export const PluginChoiceCreate = Schema.Struct({
   command: PluginLocalId,
   fields: Schema.Array(PluginField).check(Schema.isMaxLength(6)),
   input: PluginInput,
+  /** Removes an entry; receives `value`. */
+  remove: Schema.optionalKey(PluginLocalId),
+  /** Saves the order the user dragged the entries into; receives `order`, the values in order. */
+  reorder: Schema.optionalKey(PluginLocalId),
 });
 export type PluginChoiceCreate = typeof PluginChoiceCreate.Type;
 export const PluginStatusAction = Schema.Struct({

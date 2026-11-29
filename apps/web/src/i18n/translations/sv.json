@@ -13220,5 +13220,9 @@
   "096fdd71c5c740fd": "revert retry rung handoff cut rewrite annotate",
   "9e8b6905a8628052": "switch provider model fallback pin",
   "a2c5a9d71ac584ef": "Refusal recovery providers",
-  "7f8c1a36dbb28696": "claude opencode per provider"
+  "7f8c1a36dbb28696": "claude opencode per provider",
+  "c653172ea497b36e": "Ta bort {entry}?",
+  "ec9ae1b1a2d3a2f7": "Dra för att flytta {entry}",
+  "4b1e71a964a8d2d2": "Redigera {entry}",
+  "2384f33b0eeb7f2b": "Ta bort {entry}"
 }

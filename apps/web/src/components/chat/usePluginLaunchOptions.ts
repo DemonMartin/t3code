@@ -69,7 +69,12 @@ export interface PluginLaunchOptionsControl {
   readonly values: Readonly<Record<string, string>>;
   readonly pick: (name: string, value: string) => void;
   /** Runs an option's create command, then asks for the options again. Resolves with what went wrong, or null. */
-  readonly create: (option: PluginLaunchOption, input: PluginInput) => Promise<string | null>;
+  readonly create: (
+    option: PluginLaunchOption,
+    input: PluginInput,
+    /** Another of the list's commands (remove, reorder) instead of its create command. */
+    command?: string,
+  ) => Promise<string | null>;
 }
 
 /**
@@ -114,8 +119,10 @@ export function usePluginLaunchOptions(input: {
       appAtomRegistry.update(launchOptionPicksAtom, (current) =>
         new Map(current).set(threadId, { ...current.get(threadId), [name]: value }),
       ),
-    create: async (option, values) => {
-      const descriptor = commands.find((candidate) => candidate.id === option.create?.command);
+    create: async (option, values, command) => {
+      const descriptor = commands.find(
+        (candidate) => candidate.id === (command ?? option.create?.command),
+      );
       if (!descriptor) return m(msg("The plugin command failed. Try again."));
       const outcome = await runAtomCommand(
         appAtomRegistry,
