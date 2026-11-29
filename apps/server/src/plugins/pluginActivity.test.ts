@@ -51,11 +51,9 @@ it("reports committed activity without treating a finished thread as closed", ()
 
 it("reports the top-level threads and their projects as JSON", async () => {
   const { activityShell } = await import("./pluginActivityShell.ts");
-  const empty = activityShell(
-    { schemaVersion: 1, snapshotSequence: 3, threads: [], archivedThreads: [] },
-    [],
-  );
-  expect(empty).toEqual({
+  expect(
+    activityShell({ schemaVersion: 1, snapshotSequence: 3, threads: [], projects: [] }),
+  ).toEqual({
     shell: {
       schemaVersion: 1,
       snapshotSequence: 3,

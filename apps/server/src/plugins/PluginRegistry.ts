@@ -38,10 +38,11 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as NotificationJournal from "./NotificationJournal.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { summarizePluginActivity } from "./pluginActivity.ts";
-import { activityShell } from "./pluginActivityShell.ts";
+import { activityShell, activityShellThreads } from "./pluginActivityShell.ts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -180,6 +181,9 @@ const make = Effect.gen(function* () {
   const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const projection = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const projectEnrichment = yield* Effect.serviceOption(
+    ProjectEnrichmentService.ProjectEnrichmentService,
+  );
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -327,17 +331,44 @@ const make = Effect.gen(function* () {
         activity: Option.isSome(projection)
           ? projection.value.getShellSnapshot().pipe(
               Effect.flatMap((snapshot) =>
-                Effect.all([
-                  terminalInputActivity,
-                  // The activity itself (what keeps the sandbox running) must not depend on the rows.
-                  Option.isSome(projects)
-                    ? projects.value.listShells().pipe(Effect.orElseSucceed(() => []))
-                    : Effect.succeed([]),
-                ]).pipe(
-                  Effect.map(([inputs, projectShells]) => ({
-                    ...summarizePluginActivity(snapshot.threads, inputs),
-                    ...activityShell(snapshot, projectShells),
-                  })),
+                terminalInputActivity.pipe(
+                  Effect.flatMap((inputs) => {
+                    const threads = activityShellThreads(snapshot.threads);
+                    const projectIds = [...new Set(threads.map((thread) => thread.projectId))];
+                    // The rows are a courtesy: without their projects they are left out, and the
+                    // activity still answers.
+                    const loadProjects = Option.isSome(projects)
+                      ? projects.value.listShells({ projectIds }).pipe(
+                          Effect.flatMap((rows) =>
+                            Effect.forEach(rows, (project) =>
+                              Option.isNone(projectEnrichment)
+                                ? Effect.succeed(project)
+                                : projectEnrichment.value.getAvailable(project.workspaceRoot).pipe(
+                                    Effect.map((enrichment) => ({
+                                      ...project,
+                                      repositoryIdentity: enrichment.repositoryIdentity,
+                                    })),
+                                  ),
+                            ),
+                          ),
+                          Effect.asSome,
+                          Effect.orElseSucceed(() => Option.none()),
+                        )
+                      : Effect.succeedNone;
+                    return loadProjects.pipe(
+                      Effect.map((projectRows) => ({
+                        ...summarizePluginActivity(snapshot.threads, inputs),
+                        ...(Option.isSome(projectRows)
+                          ? activityShell({
+                              schemaVersion: snapshot.schemaVersion,
+                              snapshotSequence: snapshot.snapshotSequence,
+                              threads,
+                              projects: projectRows.value,
+                            })
+                          : { shellError: "projects unavailable" }),
+                      })),
+                    );
+                  }),
                 ),
               ),
               Effect.mapError((cause) => new PluginError({ operation: "activity", cause })),
