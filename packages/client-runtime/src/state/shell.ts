@@ -48,6 +48,7 @@ import {
 } from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { environmentShellOverlaysAtom, withShellOverlay } from "./shellOverlay.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
 
@@ -1144,11 +1145,18 @@ export function createEnvironmentShellAtoms<R, E>(
     }),
   );
 
-  const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      AsyncResult.getOrElse(get(stateAtom(environmentId)), () => EMPTY_SHELL_STATE),
-    ).pipe(Atom.withLabel(`environment-shell-state-value:${environmentId}`)),
-  );
+  const stateValueAtom = Atom.family((environmentId: EnvironmentId) => {
+    // Memoized so an unchanged state and overlay keep one object for the views.
+    let previous: readonly [EnvironmentShellState, unknown, EnvironmentShellState] | null = null;
+    return Atom.make((get) => {
+      const state = AsyncResult.getOrElse(get(stateAtom(environmentId)), () => EMPTY_SHELL_STATE);
+      const overlay = get(environmentShellOverlaysAtom).get(environmentId);
+      if (previous !== null && previous[0] === state && previous[1] === overlay) return previous[2];
+      const next = withShellOverlay(state, overlay);
+      previous = [state, overlay, next];
+      return next;
+    }).pipe(Atom.withLabel(`environment-shell-state-value:${environmentId}`));
+  });
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);
 
@@ -1170,3 +1178,4 @@ export * from "./shellPullRequests.ts";
 export * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 export * from "./snapshots.ts";
 export * from "./steadyShells.ts";
+export * from "./shellOverlay.ts";

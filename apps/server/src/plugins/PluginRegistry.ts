@@ -41,6 +41,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { summarizePluginActivity } from "./pluginActivity.ts";
+import { activityShell } from "./pluginActivityShell.ts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -325,9 +326,18 @@ const make = Effect.gen(function* () {
           : {}),
         activity: Option.isSome(projection)
           ? projection.value.getShellSnapshot().pipe(
-              Effect.flatMap(({ threads }) =>
-                terminalInputActivity.pipe(
-                  Effect.map((inputs) => summarizePluginActivity(threads, inputs)),
+              Effect.flatMap((snapshot) =>
+                Effect.all([
+                  terminalInputActivity,
+                  // The activity itself (what keeps the sandbox running) must not depend on the rows.
+                  Option.isSome(projects)
+                    ? projects.value.listShells().pipe(Effect.orElseSucceed(() => []))
+                    : Effect.succeed([]),
+                ]).pipe(
+                  Effect.map(([inputs, projectShells]) => ({
+                    ...summarizePluginActivity(snapshot.threads, inputs),
+                    ...activityShell(snapshot, projectShells),
+                  })),
                 ),
               ),
               Effect.mapError((cause) => new PluginError({ operation: "activity", cause })),
