@@ -19,26 +19,67 @@ import { managedPluginEnvironmentsAtom } from "../../state/plugins";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { toastManager } from "../ui/toast";
 
+// Commands sent on the user's behalf rather than by them: bookkeeping that follows a click (a
+// visit watermark, a pull request watch) must not start a sandbox. They fail as they would for any
+// machine that is offline, and the next session catches up.
+const BACKGROUND_COMMANDS = new Set([
+  "environment-data:commands:thread:visit",
+  "environment-data:commands:thread:mark-unread",
+  "environment-data:commands:thread:reorder-active",
+  "environment-data:commands:thread:reorder-pin",
+  "environment-data:commands:thread:update-metadata",
+  "environment-data:commands:thread:link-pull-request",
+  "environment-data:commands:thread:unlink-pull-request",
+  "environment-data:commands:thread:watch-pull-request",
+  "environment-data:commands:thread:record-environment-notice",
+  "environment-data:commands:thread:load-earlier-history",
+  "environment-data:filesystem:invalidate-metadata",
+  "environment-data:peer-pairing-code:mint",
+  "environment-data:mcp-approval-code:mint",
+]);
+
+// One toast per environment being started, however many commands wait for it.
+const startToasts = new Map<EnvironmentId, { readonly id: string; waiting: number }>();
+
+function showStartToast(environmentId: EnvironmentId, job: Promise<boolean>) {
+  let toast = startToasts.get(environmentId);
+  if (toast === undefined) {
+    toast = {
+      // The action may come from the sidebar, where no banner names the environment.
+      id: toastManager.add({
+        type: "loading",
+        title: m(
+          msg("Starting {provider}", {
+            provider: readManagedEnvironment(environmentId)?.label ?? "",
+          }),
+        ),
+        timeout: 0,
+      }),
+      waiting: 0,
+    };
+    startToasts.set(environmentId, toast);
+  }
+  const shown = toast;
+  shown.waiting += 1;
+  return job.finally(() => {
+    shown.waiting -= 1;
+    if (shown.waiting > 0 || startToasts.get(environmentId) !== shown) return;
+    startToasts.delete(environmentId);
+    toastManager.close(shown.id);
+  });
+}
+
 /**
  * Run before a command reaches its environment. Only a command the user just triggered starts a
  * sandbox: one sent by background work finds it stopped and fails as it would for any machine.
  */
-function wakeForCommand(environmentId: EnvironmentId) {
+function wakeForCommand(environmentId: EnvironmentId, label: string) {
   return Effect.suspend(() => {
+    if (BACKGROUND_COMMANDS.has(label)) return Effect.succeed(false);
     if (navigator.userActivation?.isActive === false) return Effect.succeed(false);
     const job = wakeManagedEnvironment(environmentId);
     if (job === null) return Effect.succeed(false);
-    // The action may come from the sidebar, where no banner names the environment.
-    const toastId = toastManager.add({
-      type: "loading",
-      title: m(
-        msg("Starting {provider}", {
-          provider: readManagedEnvironment(environmentId)?.label ?? "",
-        }),
-      ),
-      timeout: 0,
-    });
-    return Effect.promise(() => job.finally(() => toastManager.close(toastId))).pipe(
+    return Effect.promise(() => showStartToast(environmentId, job)).pipe(
       Effect.flatMap((started) =>
         started
           ? Effect.succeed(true)

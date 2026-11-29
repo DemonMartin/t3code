@@ -119,6 +119,11 @@ export const PluginManagedEnvironment = Schema.Struct({
   resume: Schema.optionalKey(PluginAction),
   threadId: Schema.optionalKey(Label),
   launchRequestId: Schema.optionalKey(Label),
+  /**
+   * The environment's shell snapshot as last seen by its plugin (see `PluginActivity.shell`).
+   * Clients that are not connected to the environment show its threads from this.
+   */
+  shell: Schema.optionalKey(Schema.Unknown),
 });
 export type PluginManagedEnvironment = typeof PluginManagedEnvironment.Type;
 
@@ -466,6 +471,11 @@ export const PluginActivity = Schema.Struct({
       Schema.isMaxLength(10_000),
     ),
   ),
+  /**
+   * The environment's top-level threads and their projects as a shell snapshot, for a plugin
+   * that shows them to clients while the environment is unreachable.
+   */
+  shell: Schema.optionalKey(Schema.Unknown),
 });
 export type PluginActivity = typeof PluginActivity.Type;
 export const PluginThreadSummary = Schema.Struct({

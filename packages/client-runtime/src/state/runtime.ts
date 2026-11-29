@@ -998,6 +998,8 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
  */
 export type EnvironmentWake = (
   environmentId: EnvironmentIdType,
+  /** The command's label, so a client can start environments only for what the user asked. */
+  label: string,
 ) => Effect.Effect<boolean, EnvironmentRpcUnavailableError>;
 
 /** The wake a client installs; held as a field because an atom would call a bare function. */
@@ -1019,7 +1021,9 @@ export function createEnvironmentCommand<R, ER, Input, A, E>(
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     execute: (target, registry) =>
-      Effect.suspend(() => registry.get(environmentWakeAtom).wake(target.environmentId)).pipe(
+      Effect.suspend(() =>
+        registry.get(environmentWakeAtom).wake(target.environmentId, options.label),
+      ).pipe(
         Effect.flatMap((woke) => {
           const command = options.execute(target.input, registry, target.environmentId);
           return runInEnvironment(

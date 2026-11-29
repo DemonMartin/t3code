@@ -41,6 +41,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { summarizePluginActivity } from "./pluginActivity.ts";
+import { activityShell } from "./pluginActivityShell.ts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -325,9 +326,12 @@ const make = Effect.gen(function* () {
           : {}),
         activity: Option.isSome(projection)
           ? projection.value.getShellSnapshot().pipe(
-              Effect.flatMap(({ threads }) =>
+              Effect.flatMap((snapshot) =>
                 terminalInputActivity.pipe(
-                  Effect.map((inputs) => summarizePluginActivity(threads, inputs)),
+                  Effect.map((inputs) => ({
+                    ...summarizePluginActivity(snapshot.threads, inputs),
+                    ...activityShell(snapshot),
+                  })),
                 ),
               ),
               Effect.mapError((cause) => new PluginError({ operation: "activity", cause })),
