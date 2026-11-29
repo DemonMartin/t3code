@@ -489,7 +489,7 @@ function PluginChoiceCreateForm({
         {editing === null ? create.form.label : gt("Edit {entry}", { entry: editing.label })}
       </p>
       {/* A long form (scripts, variables) scrolls inside the popup; its buttons stay in view. */}
-      <div className="-mx-1 flex max-h-[min(60vh,30rem)] flex-col gap-2.5 overflow-y-auto px-1">
+      <div className="-mx-1 flex max-h-[min(30rem,calc(var(--available-height,60vh)-6.5rem))] flex-col gap-2.5 overflow-y-auto px-1">
         {form.fields.map((field, index) => (
           <label key={field.name} className="flex flex-col gap-1 text-muted-foreground text-xs">
             {field.label}
