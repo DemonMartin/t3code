@@ -791,7 +791,11 @@ export const layerWithOptions = (
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
-                    yield* mcpSessions.set({ ...existing, tools, additionalServers });
+                    yield* mcpSessions.set({
+                      ...existing,
+                      tools,
+                      additionalServers: additionalServers ?? {},
+                    });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
