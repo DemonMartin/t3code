@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  pluginLaunchOptionPick,
   pluginLaunchOptions,
   pluginLaunchOptionValues,
   type PluginAutoLauncher,
@@ -32,15 +33,20 @@ const NO_OPTIONS: ReadonlyArray<PluginLaunchOption> = [];
 const NO_PICKS: Readonly<Record<string, string>> = {};
 const decodeRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ environmentId: EnvironmentId, command: PluginCommandInput }),
+    Schema.Struct({
+      threadId: Schema.String,
+      environmentId: EnvironmentId,
+      command: PluginCommandInput,
+    }),
   ),
 );
 
 /**
- * What a launcher offers for one project and branch, asked once: the request is the key, so
- * typing asks nothing and a change of project or branch asks again. Any failure offers nothing.
+ * What a launcher offers for one project, branch and set of picks, asked once: the request is
+ * the key, so typing asks nothing and a change of project, branch or pick asks again. Any
+ * failure offers nothing.
  */
-// The last options each request answered, shown while a refresh after a change reads them again:
+// The last options each draft was offered, shown while a refresh after a change reads them again:
 // the pickers would otherwise vanish, and close, for the length of the read.
 const lastLaunchOptions = new Map<string, ReadonlyArray<PluginLaunchOption>>();
 
@@ -57,7 +63,7 @@ const launchOptionsAtom = Atom.family((request: string) =>
       );
       if (outcome._tag !== "Success") return NO_OPTIONS;
       const options = pluginLaunchOptions(outcome.value);
-      lastLaunchOptions.set(request, options);
+      lastLaunchOptions.set(decoded.threadId, options);
       return options;
     }),
   ).pipe(Atom.setIdleTTL("1 minute")),
@@ -98,24 +104,25 @@ export function usePluginLaunchOptions(input: {
   const registry = useContext(RegistryContext);
   const { environmentId, launcher, threadId } = input;
   const command = launcher?.autoLaunchOptions ?? null;
+  const picked = useAtomValue(launchOptionPicksAtom).get(threadId) ?? NO_PICKS;
   const request =
     command === null || launcher === null || input.context === null
       ? ""
       : JSON.stringify({
+          threadId,
           environmentId,
           command: {
             pluginId: launcher.pluginId,
             commandId: command.commandId,
             permission: command.permission,
-            input: input.context,
+            input: { ...input.context, picked },
           },
         });
   const optionsAtom = launchOptionsAtom(request);
   const options = AsyncResult.getOrElse(
     useAtomValue(optionsAtom),
-    () => lastLaunchOptions.get(request) ?? NO_OPTIONS,
+    () => lastLaunchOptions.get(threadId) ?? NO_OPTIONS,
   );
-  const picked = useAtomValue(launchOptionPicksAtom).get(threadId) ?? NO_PICKS;
   const commands =
     useAtomValue(pluginCatalogsAtom)
       .find((row) => row.environmentId === environmentId)
@@ -125,10 +132,13 @@ export function usePluginLaunchOptions(input: {
     options,
     picked,
     values: pluginLaunchOptionValues(options, picked),
-    pick: (name, value) =>
+    pick: (name, value) => {
+      const option = options.find((candidate) => candidate.name === name);
+      const picks = option ? pluginLaunchOptionPick(option, value) : { [name]: value };
       appAtomRegistry.update(launchOptionPicksAtom, (current) =>
-        new Map(current).set(threadId, { ...current.get(threadId), [name]: value }),
-      ),
+        new Map(current).set(threadId, { ...current.get(threadId), ...picks }),
+      );
+    },
     create: async (option, values, command) => {
       const descriptor = commands.find(
         (candidate) => candidate.id === (command ?? option.create?.command),

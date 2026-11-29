@@ -239,7 +239,7 @@ it("lets a launcher name a command that offers options for a new launch", () => 
     false,
   );
   expect(
-    launchOptions({ $t3: "launch-options", options: Array.from({ length: 5 }, () => size) }),
+    launchOptions({ $t3: "launch-options", options: Array.from({ length: 7 }, () => size) }),
   ).toBe(false);
   expect(launchOptions({ options: [size] })).toBe(false);
 });

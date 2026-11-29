@@ -4,6 +4,7 @@ import {
   pluginCreatedChoice,
   pluginFormDefaults,
   pluginFormInput,
+  pluginLaunchOptionList,
 } from "@t3tools/client-runtime/plugins";
 import type { PluginChoiceCreate, PluginChoiceOption, PluginInput } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -51,6 +52,7 @@ export function PluginChoicePicker({
   label,
   value,
   choices,
+  multiple = false,
   disabled = false,
   onPick,
   create,
@@ -62,6 +64,11 @@ export function PluginChoicePicker({
   label: string;
   value: string;
   choices: ReadonlyArray<PluginChoiceOption>;
+  /**
+   * Several entries can be picked: `value` and each pick are the picked values joined by
+   * newlines, and the list stays open while the user picks.
+   */
+  multiple?: boolean;
   disabled?: boolean;
   onPick: (value: string) => void;
   create?: PluginChoiceCreator | undefined;
@@ -90,14 +97,27 @@ export function PluginChoicePicker({
       ? choices
       : dragged.order.flatMap((entry) => choices.filter((choice) => choice.value === entry));
   const reorderable = create?.form.reorder !== undefined && query.trim() === "" && !disabled;
-  // Rows with a grip and edit/remove buttons need room left for the entry's name and details.
+  // Rows with a grip and edit/remove buttons, and lists of names like repositories, need room
+  // left for the entry's name and details.
   const managed =
+    multiple ||
     create?.form.reorder !== undefined ||
     choices.some((choice) => choice.edit !== undefined || choice.removable === true);
   // The values offered when a save went out; the list's next new value is that save's entry.
   const offeredBeforeSave = useRef<ReadonlyArray<string> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const pickCreated = useEffectEvent((createdValue: string) => onPick(createdValue));
+  const pickedValues = multiple ? pluginLaunchOptionList(value) : [value];
+  // In the order the list shows them, so a pick reads the same whichever entry was added last.
+  const pickMany = (values: ReadonlyArray<string>) =>
+    onPick(
+      ordered
+        .filter((choice) => values.includes(choice.value))
+        .map((choice) => choice.value)
+        .join("\n"),
+    );
+  const pickCreated = useEffectEvent((createdValue: string) =>
+    multiple ? pickMany([...pickedValues, createdValue]) : onPick(createdValue),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks the entry the plugin's refreshed list gained from a save
   useEffect(() => {
     const created =
@@ -199,9 +219,18 @@ export function PluginChoicePicker({
               isItemEqualToValue={(a: PluginChoiceOption, b: PluginChoiceOption) =>
                 a.value === b.value
               }
-              value={choices.find((choice) => choice.value === value) ?? null}
+              value={multiple ? null : (choices.find((choice) => choice.value === value) ?? null)}
               onValueChange={(choice) => {
                 if (!choice) return;
+                if (multiple) {
+                  // A pick toggles the entry and leaves the list open for the next one.
+                  pickMany(
+                    pickedValues.includes(choice.value)
+                      ? pickedValues.filter((entry) => entry !== choice.value)
+                      : [...pickedValues, choice.value],
+                  );
+                  return;
+                }
                 close();
                 if (choice.value !== value) onPick(choice.value);
               }}
@@ -223,7 +252,7 @@ export function PluginChoicePicker({
                       <PluginChoiceRow
                         key={choice.value}
                         choice={choice}
-                        picked={choice.value === value}
+                        picked={pickedValues.includes(choice.value)}
                         reorderable={reorderable}
                         offset={drag?.value === choice.value ? drag.dy : 0}
                         onDrag={(dy) => setDrag({ value: choice.value, dy })}

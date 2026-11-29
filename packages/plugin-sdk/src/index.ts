@@ -78,6 +78,11 @@ export const PluginChoiceOption = Schema.Struct({
   edit: Schema.optionalKey(PluginInput),
   /** Offered as Remove when the list names a `remove` command. */
   removable: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Picking this entry also sets other launch options, by name, to these values (an
+   * environment fills in its repositories); the user can still change them afterwards.
+   */
+  sets: Schema.optionalKey(Schema.Record(PluginLocalId, Text)),
 });
 export type PluginChoiceOption = typeof PluginChoiceOption.Type;
 /** Lets the user add an entry to a list: a small form whose values are sent to `command`. */
@@ -327,7 +332,11 @@ export const PluginViewDescriptor = Schema.Struct({
   requiresRepository: Schema.optionalKey(Schema.Boolean),
   /** Command the client runs on the first send of a new draft; an `environment-launch` result claims the send. */
   autoLaunch: Schema.optionalKey(PluginLocalId),
-  /** Command that answers `launch-options`: settings the user may pick before that first send. */
+  /**
+   * Command that answers `launch-options`: settings the user may pick before that first send.
+   * It is asked again whenever a pick changes, with the picks so far under `picked`, so one
+   * option's entries can follow another's value.
+   */
   autoLaunchOptions: Schema.optionalKey(PluginLocalId),
   permission: PluginPermission,
 });
@@ -367,11 +376,20 @@ export const PluginLaunchOptionsResult = Schema.Struct({
       name: PluginLocalId,
       label: Label,
       /** The choice a new launch starts with unless the user picks another. */
-      value: Label,
-      choices: Schema.Array(PluginChoiceOption).check(Schema.isMaxLength(20)),
+      value: Text,
+      /**
+       * Several entries can be picked at once. The value is then the picked values joined by
+       * newlines, in the order the choices list them; empty when none is picked.
+       */
+      multiple: Schema.optionalKey(Schema.Boolean),
+      /** Shown on the picker instead of a value when a `multiple` option holds none. */
+      placeholder: Schema.optionalKey(Label),
+      /** What the option is about, for the picker's icon; a generic one otherwise. */
+      icon: Schema.optionalKey(Schema.Literals(["environment", "repository", "branch", "size"])),
+      choices: Schema.Array(PluginChoiceOption).check(Schema.isMaxLength(300)),
       create: Schema.optionalKey(PluginChoiceCreate),
     }),
-  ).check(Schema.isMaxLength(4)),
+  ).check(Schema.isMaxLength(6)),
 });
 export type PluginLaunchOptionsResult = typeof PluginLaunchOptionsResult.Type;
 

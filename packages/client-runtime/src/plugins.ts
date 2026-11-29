@@ -183,7 +183,15 @@ export function pluginLaunchOptions(value: unknown): ReadonlyArray<PluginLaunchO
   return Option.getOrNull(decodeLaunchOptionsResult(value))?.options ?? [];
 }
 
-/** What each option is set to: the user's pick while it is still offered, else its default. */
+/** The values a `multiple` option holds: its newline-joined value, split. */
+export function pluginLaunchOptionList(value: string): ReadonlyArray<string> {
+  return value.split("\n").filter((entry) => entry !== "");
+}
+
+/**
+ * What each option is set to: the user's pick while it is still offered, else its default.
+ * A `multiple` option keeps the picked values still offered, in the order the choices list them.
+ */
 export function pluginLaunchOptionValues(
   options: ReadonlyArray<PluginLaunchOption>,
   picked: Readonly<Record<string, string>>,
@@ -191,6 +199,17 @@ export function pluginLaunchOptionValues(
   return Object.fromEntries(
     options.map((option) => {
       const pick = picked[option.name];
+      if (option.multiple === true) {
+        if (pick === undefined) return [option.name, option.value];
+        const wanted = new Set(pluginLaunchOptionList(pick));
+        return [
+          option.name,
+          option.choices
+            .filter((choice) => wanted.has(choice.value))
+            .map((choice) => choice.value)
+            .join("\n"),
+        ];
+      }
       return [
         option.name,
         option.choices.some((choice) => choice.value === pick) && pick !== undefined
@@ -199,6 +218,16 @@ export function pluginLaunchOptionValues(
       ];
     }),
   );
+}
+
+/** The picks a choice makes: its own value, and the other options its `sets` names. */
+export function pluginLaunchOptionPick(
+  option: PluginLaunchOption,
+  value: string,
+): Record<string, string> {
+  const choice =
+    option.multiple === true ? undefined : option.choices.find((c) => c.value === value);
+  return { ...choice?.sets, [option.name]: value };
 }
 
 /** The launch context wins over an option of the same name, so no option can replace the message. */
