@@ -6,24 +6,6 @@ import {
   pluginFormInput,
 } from "@t3tools/client-runtime/plugins";
 import type { PluginChoiceCreate, PluginChoiceOption, PluginInput } from "@t3tools/contracts";
-import {
-  DndContext,
-  type DragEndEvent,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import {
-  SortableContext,
-  arrayMove,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { T, useGT } from "gt-react";
 import { CheckIcon, GripVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import {
@@ -100,10 +82,9 @@ export function PluginChoicePicker({
     readonly over: ReadonlyArray<PluginChoiceOption>;
   } | null>(null);
   const [manageError, setManageError] = useState<string | null>(null);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  const listRef = useRef<HTMLDivElement>(null);
+  // The row being dragged and how far the pointer moved it.
+  const [drag, setDrag] = useState<{ readonly value: string; readonly dy: number } | null>(null);
   const ordered =
     dragged === null || dragged.over !== choices
       ? choices
@@ -132,14 +113,14 @@ export function PluginChoicePicker({
     setManageError(null);
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    if (!create?.form.reorder || event.over === null || event.active.id === event.over.id) return;
+  const moveTo = (entry: string, to: number) => {
+    if (!create?.form.reorder) return;
     const order = ordered.map((choice) => choice.value);
-    const next = arrayMove(
-      order,
-      order.indexOf(String(event.active.id)),
-      order.indexOf(String(event.over.id)),
-    );
+    const from = order.indexOf(entry);
+    const target = Math.max(0, Math.min(order.length - 1, to));
+    if (from === -1 || from === target) return;
+    const next = order.filter((value) => value !== entry);
+    next.splice(target, 0, entry);
     setDragged({ order: next, over: choices });
     setManageError(null);
     void create.save({ ...create.form.input, order: next }, create.form.reorder).then((failure) => {
@@ -232,41 +213,50 @@ export function PluginChoicePicker({
                 <T>No matches found.</T>
               </ComboboxEmpty>
               <div className="flex max-h-64 min-h-0 flex-col">
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-                  onDragEnd={handleDragEnd}
-                >
-                  <SortableContext
-                    items={ordered.map((choice) => choice.value)}
-                    strategy={verticalListSortingStrategy}
-                  >
-                    <ComboboxList>
-                      {(choice: PluginChoiceOption) => (
-                        <PluginChoiceRow
-                          key={choice.value}
-                          choice={choice}
-                          picked={choice.value === value}
-                          reorderable={reorderable}
-                          onEdit={
-                            create && choice.edit !== undefined && !disabled
-                              ? () => {
-                                  setEditing(choice);
-                                  setCreating(true);
-                                }
-                              : undefined
-                          }
-                          onRemove={
-                            create?.form.remove && choice.removable === true && !disabled
-                              ? () => void remove(choice)
-                              : undefined
-                          }
-                        />
-                      )}
-                    </ComboboxList>
-                  </SortableContext>
-                </DndContext>
+                <div ref={listRef} className="contents">
+                  <ComboboxList>
+                    {(choice: PluginChoiceOption) => (
+                      <PluginChoiceRow
+                        key={choice.value}
+                        choice={choice}
+                        picked={choice.value === value}
+                        reorderable={reorderable}
+                        offset={drag?.value === choice.value ? drag.dy : 0}
+                        onDrag={(dy) => setDrag({ value: choice.value, dy })}
+                        onDrop={(dy) => {
+                          setDrag(null);
+                          const rows = [
+                            ...(listRef.current?.querySelectorAll<HTMLElement>(
+                              "[data-choice-row]",
+                            ) ?? []),
+                          ];
+                          const from = ordered.findIndex((entry) => entry.value === choice.value);
+                          const height = rows[from]?.getBoundingClientRect().height ?? 28;
+                          moveTo(choice.value, from + Math.round(dy / height));
+                        }}
+                        onStep={(step) =>
+                          moveTo(
+                            choice.value,
+                            ordered.findIndex((entry) => entry.value === choice.value) + step,
+                          )
+                        }
+                        onEdit={
+                          create && choice.edit !== undefined && !disabled
+                            ? () => {
+                                setEditing(choice);
+                                setCreating(true);
+                              }
+                            : undefined
+                        }
+                        onRemove={
+                          create?.form.remove && choice.removable === true && !disabled
+                            ? () => void remove(choice)
+                            : undefined
+                        }
+                      />
+                    )}
+                  </ComboboxList>
+                </div>
               </div>
               {manageError === null ? null : (
                 <p role="alert" className="px-3 pb-2 text-destructive text-xs">
@@ -305,38 +295,65 @@ function PluginChoiceRow({
   choice,
   picked,
   reorderable,
+  offset,
+  onDrag,
+  onDrop,
+  onStep,
   onEdit,
   onRemove,
 }: {
   choice: PluginChoiceOption;
   picked: boolean;
   reorderable: boolean;
+  /** How far the row is being dragged, in pixels. */
+  offset: number;
+  onDrag: (dy: number) => void;
+  onDrop: (dy: number) => void;
+  /** Moves the entry up (-1) or down (1) from the keyboard. */
+  onStep: (step: number) => void;
   onEdit: (() => void) | undefined;
   onRemove: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: choice.value, disabled: !reorderable });
+  // The list cancels pointerdown to keep focus in its search field, which a drag library takes
+  // as "not mine"; the handle captures the pointer itself, for mouse and touch alike.
+  const start = useRef<number | null>(null);
+  const dragging = offset !== 0;
   return (
     <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("group/choice", isDragging && "relative z-10 rounded-md bg-popover shadow-md")}
+      data-choice-row
+      style={dragging ? { transform: `translateY(${offset}px)` } : undefined}
+      className={cn("group/choice", dragging && "relative z-10 rounded-md bg-popover shadow-md")}
     >
       <ComboboxItem value={choice}>
         {reorderable ? (
           <button
             type="button"
-            ref={setActivatorNodeRef}
-            {...attributes}
-            {...listeners}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.stopPropagation();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              start.current = event.clientY;
+            }}
+            onPointerMove={(event) => {
+              if (start.current === null) return;
+              onDrag(event.clientY - start.current);
+            }}
+            onPointerUp={(event) => {
+              if (start.current === null) return;
+              const dy = event.clientY - start.current;
+              start.current = null;
+              onDrop(dy);
+            }}
+            onPointerCancel={() => {
+              start.current = null;
+              onDrop(0);
+            }}
+            onKeyDown={(event) => {
+              if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+              keepRow(event);
+              onStep(event.key === "ArrowUp" ? -1 : 1);
+            }}
             onClick={keepRow}
             aria-label={gt("Drag to reorder {entry}", { entry: choice.label })}
             className="-ms-1 flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
