@@ -32,6 +32,7 @@ import {
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export interface PluginChoiceCreator {
@@ -487,32 +488,59 @@ function PluginChoiceCreateForm({
       <p className="font-medium text-sm">
         {editing === null ? create.form.label : gt("Edit {entry}", { entry: editing.label })}
       </p>
-      {form.fields.map((field, index) => (
-        <label key={field.name} className="flex flex-col gap-1 text-muted-foreground text-xs">
-          {field.label}
-          {field.kind === "boolean" ? (
-            <Switch
-              size="sm"
-              checked={values[field.name] === true}
-              disabled={saving}
-              onCheckedChange={(checked) => setDraft({ ...draft, [field.name]: Boolean(checked) })}
-            />
-          ) : (
-            <Input
-              size="sm"
-              // A list's form asks for a name and a few numbers; other kinds read as text.
-              type={field.kind === "number" || field.kind === "password" ? field.kind : "text"}
-              step={field.kind === "number" ? "any" : undefined}
-              autoFocus={index === 0}
-              autoComplete="off"
-              required={field.required}
-              disabled={saving}
-              value={String(values[field.name] ?? "")}
-              onChange={(event) => setDraft({ ...draft, [field.name]: event.target.value })}
-            />
-          )}
-        </label>
-      ))}
+      {/* A long form (scripts, variables) scrolls inside the popup; its buttons stay in view. */}
+      <div className="-mx-1 flex max-h-[min(60vh,30rem)] flex-col gap-2.5 overflow-y-auto px-1">
+        {form.fields.map((field, index) => (
+          <label key={field.name} className="flex flex-col gap-1 text-muted-foreground text-xs">
+            {field.label}
+            {field.kind === "boolean" ? (
+              <Switch
+                size="sm"
+                checked={values[field.name] === true}
+                disabled={saving}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, [field.name]: Boolean(checked) })
+                }
+              />
+            ) : field.kind === "select" ? (
+              <select
+                className="h-7 w-full rounded-md border bg-background px-2 text-foreground text-sm"
+                required={field.required}
+                disabled={saving}
+                value={String(values[field.name] ?? "")}
+                onChange={(event) => setDraft({ ...draft, [field.name]: event.target.value })}
+              >
+                {field.options?.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            ) : field.kind === "multiline" ? (
+              <Textarea
+                size="sm"
+                required={field.required}
+                disabled={saving}
+                value={String(values[field.name] ?? "")}
+                onChange={(event) => setDraft({ ...draft, [field.name]: event.target.value })}
+              />
+            ) : (
+              <Input
+                size="sm"
+                // Names and numbers; image fields are not offered in a list's form and read as text.
+                type={field.kind === "number" || field.kind === "password" ? field.kind : "text"}
+                step={field.kind === "number" ? "any" : undefined}
+                autoFocus={index === 0}
+                autoComplete="off"
+                required={field.required}
+                disabled={saving}
+                value={String(values[field.name] ?? "")}
+                onChange={(event) => setDraft({ ...draft, [field.name]: event.target.value })}
+              />
+            )}
+          </label>
+        ))}
+      </div>
       {invalid ? (
         <p role="alert" className="text-destructive text-xs">
           <T>Complete the required fields with valid values.</T>
