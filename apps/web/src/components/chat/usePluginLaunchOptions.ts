@@ -40,6 +40,10 @@ const decodeRequest = Schema.decodeUnknownOption(
  * What a launcher offers for one project and branch, asked once: the request is the key, so
  * typing asks nothing and a change of project or branch asks again. Any failure offers nothing.
  */
+// The last options each request answered, shown while a refresh after a change reads them again:
+// the pickers would otherwise vanish, and close, for the length of the read.
+const lastLaunchOptions = new Map<string, ReadonlyArray<PluginLaunchOption>>();
+
 const launchOptionsAtom = Atom.family((request: string) =>
   Atom.make(
     Effect.promise(async () => {
@@ -51,7 +55,10 @@ const launchOptionsAtom = Atom.family((request: string) =>
         { environmentId: decoded.environmentId, input: decoded.command },
         { label: "plugin-launch-options", reportFailure: false },
       );
-      return outcome._tag === "Success" ? pluginLaunchOptions(outcome.value) : NO_OPTIONS;
+      if (outcome._tag !== "Success") return NO_OPTIONS;
+      const options = pluginLaunchOptions(outcome.value);
+      lastLaunchOptions.set(request, options);
+      return options;
     }),
   ).pipe(Atom.setIdleTTL("1 minute")),
 );
@@ -104,7 +111,10 @@ export function usePluginLaunchOptions(input: {
           },
         });
   const optionsAtom = launchOptionsAtom(request);
-  const options = AsyncResult.getOrElse(useAtomValue(optionsAtom), () => NO_OPTIONS);
+  const options = AsyncResult.getOrElse(
+    useAtomValue(optionsAtom),
+    () => lastLaunchOptions.get(request) ?? NO_OPTIONS,
+  );
   const picked = useAtomValue(launchOptionPicksAtom).get(threadId) ?? NO_PICKS;
   const commands =
     useAtomValue(pluginCatalogsAtom)
