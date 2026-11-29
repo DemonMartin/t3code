@@ -134,7 +134,7 @@ export const PluginManagedEnvironment = Schema.Struct({
    * The environment's shell snapshot as last seen by its plugin (see `PluginActivity.shell`).
    * Clients that are not connected to the environment show its threads from this.
    */
-  shell: Schema.optionalKey(Schema.Unknown),
+  shell: Schema.optionalKey(Schema.Json),
 });
 export type PluginManagedEnvironment = typeof PluginManagedEnvironment.Type;
 
@@ -486,7 +486,7 @@ export const PluginActivity = Schema.Struct({
    * The environment's top-level threads and their projects as a shell snapshot, for a plugin
    * that shows them to clients while the environment is unreachable.
    */
-  shell: Schema.optionalKey(Schema.Unknown),
+  shell: Schema.optionalKey(Schema.Json),
   /** Why `shell` is missing, when building it failed. */
   shellError: Schema.optionalKey(Schema.String),
 });
