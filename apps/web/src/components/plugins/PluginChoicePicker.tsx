@@ -90,6 +90,10 @@ export function PluginChoicePicker({
       ? choices
       : dragged.order.flatMap((entry) => choices.filter((choice) => choice.value === entry));
   const reorderable = create?.form.reorder !== undefined && query.trim() === "" && !disabled;
+  // Rows with a grip and edit/remove buttons need room left for the entry's name and details.
+  const managed =
+    create?.form.reorder !== undefined ||
+    choices.some((choice) => choice.edit !== undefined || choice.removable === true);
   // The values offered when a save went out; the list's next new value is that save's entry.
   const offeredBeforeSave = useRef<ReadonlyArray<string> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -163,7 +167,7 @@ export function PluginChoicePicker({
       <PopoverPopup
         align="start"
         padding="none"
-        width="sm"
+        width={managed ? "lg" : "sm"}
         initialFocus={searchRef}
         {...popupProps}
       >
@@ -364,9 +368,9 @@ function PluginChoiceRow({
             <GripVerticalIcon aria-hidden className="size-3.5" />
           </button>
         ) : null}
-        <span className="min-w-0 truncate">{choice.label}</span>
+        <span className="min-w-0 max-w-[60%] shrink-0 truncate">{choice.label}</span>
         {choice.description === undefined ? null : (
-          <span className="ms-auto min-w-0 shrink truncate text-muted-foreground text-xs">
+          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
             {choice.description}
           </span>
         )}
