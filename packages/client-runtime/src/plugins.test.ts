@@ -21,6 +21,8 @@ import {
   pluginLaunchDestination,
   pluginLaunchOptions,
   pluginLaunchOptionValues,
+  pluginLaunchOptionList,
+  pluginLaunchOptionPick,
   pluginLaunchProgress,
   type PluginForm,
 } from "./plugins.ts";
@@ -436,6 +438,47 @@ it("starts a launch with the options the user picked, and the plugin's defaults 
     size: "high",
     message: "replaced",
   });
+});
+
+it("lets one pick fill in another option, and an option hold several values", () => {
+  const options = pluginLaunchOptions({
+    $t3: "launch-options",
+    options: [
+      {
+        name: "environment",
+        label: "Environment",
+        value: "default",
+        choices: [
+          { label: "Default", value: "default", sets: { repositories: "" } },
+          { label: "Web", value: "web", sets: { repositories: "acme/web\nacme/api" } },
+        ],
+      },
+      {
+        name: "repositories",
+        label: "Repositories",
+        value: "",
+        multiple: true,
+        choices: [
+          { label: "api", value: "acme/api" },
+          { label: "web", value: "acme/web" },
+          { label: "docs", value: "acme/docs" },
+        ],
+      },
+    ],
+  });
+  const [environment, repositories] = options;
+  if (!environment || !repositories) throw new Error("options did not decode");
+  const picked = pluginLaunchOptionPick(environment, "web");
+  expect(picked).toEqual({ environment: "web", repositories: "acme/web\nacme/api" });
+  // Kept in the order the list shows them; a value no longer offered is dropped.
+  expect(pluginLaunchOptionValues(options, picked).repositories).toBe("acme/api\nacme/web");
+  expect(
+    pluginLaunchOptionValues(options, { repositories: "acme/docs\ngone/repo" }).repositories,
+  ).toBe("acme/docs");
+  // Picking several values of a list is the user's own choice, with nothing else set.
+  expect(pluginLaunchOptionPick(repositories, "acme/docs")).toEqual({ repositories: "acme/docs" });
+  expect(pluginLaunchOptionValues(options, {}).repositories).toBe("");
+  expect(pluginLaunchOptionList("acme/api\n\nacme/web")).toEqual(["acme/api", "acme/web"]);
 });
 
 it("searches a list by label and description, and finds the entry a save added", () => {
