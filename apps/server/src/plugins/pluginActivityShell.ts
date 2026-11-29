@@ -34,8 +34,8 @@ export function activityShell(snapshot: OrchestrationV2ShellSnapshot): {
         projects: snapshot.projects.filter((project) => projectIds.has(project.id)),
       }),
     };
-  } catch {
+  } catch (error) {
     // The activity itself (what keeps the sandbox running) must not depend on the rows.
-    return {};
+    return { shellError: String(error instanceof Error ? error.message : error).slice(0, 500) };
   }
 }

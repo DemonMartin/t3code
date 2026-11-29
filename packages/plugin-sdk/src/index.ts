@@ -487,6 +487,8 @@ export const PluginActivity = Schema.Struct({
    * that shows them to clients while the environment is unreachable.
    */
   shell: Schema.optionalKey(Schema.Unknown),
+  /** Why `shell` is missing, when building it failed. */
+  shellError: Schema.optionalKey(Schema.String),
 });
 export type PluginActivity = typeof PluginActivity.Type;
 export const PluginThreadSummary = Schema.Struct({

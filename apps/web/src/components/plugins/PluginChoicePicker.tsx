@@ -337,10 +337,13 @@ function PluginChoiceRow({
             }}
             onPointerMove={(event) => {
               if (start.current === null) return;
+              event.stopPropagation();
               onDrag(event.clientY - start.current);
             }}
             onPointerUp={(event) => {
               if (start.current === null) return;
+              // The row picks its entry on pointer up; a drop is not a pick.
+              keepRow(event);
               const dy = event.clientY - start.current;
               start.current = null;
               onDrop(dy);
