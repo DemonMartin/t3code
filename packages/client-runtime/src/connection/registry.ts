@@ -599,15 +599,15 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        const incoming = Option.getOrNull(registered.profile);
+        const incomingProfile = Option.getOrNull(registered.profile);
         const saved = previous && Option.getOrNull(previous.profile);
         if (
-          incoming?._tag === "BearerConnectionProfile" &&
-          incoming.managedBy &&
+          incomingProfile?._tag === "BearerConnectionProfile" &&
+          incomingProfile.managedBy &&
           previous &&
           (saved?._tag !== "BearerConnectionProfile" ||
-            saved.managedBy?.environmentId !== incoming.managedBy.environmentId ||
-            saved.managedBy.pluginId !== incoming.managedBy.pluginId)
+            saved.managedBy?.environmentId !== incomingProfile.managedBy.environmentId ||
+            saved.managedBy.pluginId !== incomingProfile.managedBy.pluginId)
         )
           return false;
         let entry = registered;
