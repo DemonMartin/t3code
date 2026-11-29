@@ -17,6 +17,7 @@ The fork does three things.
 - While a launch runs, the launcher view's `status` blocks are shown as the setup steps of the thread being started, and its `code` blocks as the running step's output. This replaces the launch dialog for auto launches.
 - A managed environment may carry a `resume` action. The client runs it when the user turns to a thread on a stopped environment (opening it, sending a message, or a thread command such as Settle), waits for it, then carries out what the user asked.
 - A status action may offer a `choice` instead of a button, and launch options use the same control: a picker with a search field, a description beside each entry and an optional form to create a new entry.
+- A list's create form may name `remove` and `reorder` commands, and an entry may carry `edit` (the form's values for it) and `removable`. The picker then lets the user drag entries into a new order (sent as `order`), edit an entry in the create form (saved with `previous`, its old value) and remove one (sent as `value`, after a confirmation).
 - A status action's command may answer with a `thread-notice`; it is recorded in the thread it was run from and shown in the conversation like a model change.
 
 **In the web client**

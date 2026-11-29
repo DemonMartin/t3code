@@ -30,7 +30,12 @@ export function PluginLaunchOptionPickers({
         choices={option.choices}
         onPick={(picked) => control.pick(option.name, picked)}
         create={
-          create ? { form: create, save: (input) => control.create(option, input) } : undefined
+          create
+            ? {
+                form: create,
+                save: (input, command) => control.create(option, input, command),
+              }
+            : undefined
         }
         trigger={
           panel ? (
