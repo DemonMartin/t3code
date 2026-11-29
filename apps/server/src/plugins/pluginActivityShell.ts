@@ -20,6 +20,7 @@ export function activityShell(
   projects: ReadonlyArray<OrchestrationProjectShell>,
 ): {
   readonly shell?: Schema.Json;
+  readonly shellError?: string;
 } {
   const threads = snapshot.threads
     .filter(
@@ -41,8 +42,8 @@ export function activityShell(
         projects: projects.filter((project) => projectIds.has(project.id)),
       }),
     };
-  } catch {
+  } catch (error) {
     // The activity itself (what keeps the sandbox running) must not depend on the rows.
-    return {};
+    return { shellError: String(error instanceof Error ? error.message : error).slice(0, 500) };
   }
 }
