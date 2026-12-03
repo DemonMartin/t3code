@@ -2319,7 +2319,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ? httpServers
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     const optionalHttpNames = new Set(
-      activationOptions?.optionalHttpMcpServerNames ?? options.optionalHttpMcpServerNames,
+      activationOptions?.optionalHttpMcpServerNames ??
+        options.optionalHttpMcpServerNames ??
+        selected.flatMap((server) => (typeof server.name === "string" ? [server.name] : [])),
     );
     const servers =
       capabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
@@ -2336,7 +2338,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (
       servers.some(
         (server) =>
-          ("type" in server && server.type === "http" && capabilities?.http !== true && options.acceptsUnadvertisedHttpMcp !== true) ||
+          ("type" in server &&
+            server.type === "http" &&
+            capabilities?.http !== true &&
+            options.acceptsUnadvertisedHttpMcp !== true) ||
           ("type" in server && server.type === "sse" && capabilities?.sse !== true),
       )
     )
