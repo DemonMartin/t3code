@@ -326,7 +326,8 @@ export function reconciledPluginMigrationHistory(
         row.id === 112 ||
         row.id === 120 ||
         row.id === 121 ||
-        row.id === 122),
+        row.id === 122 ||
+        row.id === 126),
   );
   if (!journal || journal.id !== latestId) return recorded;
   const replacement = migrationManifest.find(([id]) => id === journal.id);
@@ -394,7 +395,8 @@ const reconcileNotificationJournal = Effect.fn("reconcileNotificationJournal")(f
             row.id === 112 ||
             row.id === 120 ||
             row.id === 121 ||
-            row.id === 122),
+            row.id === 122 ||
+            row.id === 126),
       );
       if (
         !journal ||
@@ -437,7 +439,9 @@ const reconcileNotificationJournal = Effect.fn("reconcileNotificationJournal")(f
                                   ? Migration0120
                                   : journal.id === 121
                                     ? Migration0121
-                                    : Migration0122;
+                                    : journal.id === 122
+                                      ? Migration0122
+                                      : Migration0126;
       yield* sql`UPDATE effect_sql_migrations SET name = ${replacement} WHERE migration_id = ${journal.id}`;
       return [[journal.id, replacement] as const];
     }),
