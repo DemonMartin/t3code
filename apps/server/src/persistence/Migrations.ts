@@ -139,7 +139,7 @@ import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
 import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 
-import PluginMigration0127 from "./Migrations/127_NotificationJournal.ts";
+import Migration0128 from "./Migrations/128_NotificationJournal.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -270,7 +270,7 @@ const migrationEntries = [
   [125, "WorkflowRunReferenceLookup", Migration0125],
   [126, "ScheduledTaskPendingOutcome", Migration0126],
   [127, "ScheduledRunPromptIndex", Migration0127],
-  [127, "NotificationJournal", PluginMigration0127],
+  [128, "NotificationJournal", Migration0128],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -327,7 +327,8 @@ export function reconciledPluginMigrationHistory(
         row.id === 120 ||
         row.id === 121 ||
         row.id === 122 ||
-        row.id === 126),
+        row.id === 126 ||
+        row.id === 127),
   );
   if (!journal || journal.id !== latestId) return recorded;
   const replacement = migrationManifest.find(([id]) => id === journal.id);
@@ -396,7 +397,8 @@ const reconcileNotificationJournal = Effect.fn("reconcileNotificationJournal")(f
             row.id === 120 ||
             row.id === 121 ||
             row.id === 122 ||
-            row.id === 126),
+            row.id === 126 ||
+            row.id === 127),
       );
       if (
         !journal ||
@@ -441,7 +443,9 @@ const reconcileNotificationJournal = Effect.fn("reconcileNotificationJournal")(f
                                     ? Migration0121
                                     : journal.id === 122
                                       ? Migration0122
-                                      : Migration0126;
+                                      : journal.id === 126
+                                        ? Migration0126
+                                        : Migration0127;
       yield* sql`UPDATE effect_sql_migrations SET name = ${replacement} WHERE migration_id = ${journal.id}`;
       return [[journal.id, replacement] as const];
     }),
