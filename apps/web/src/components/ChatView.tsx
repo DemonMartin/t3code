@@ -459,6 +459,9 @@ import {
 } from "../state/managedEnvironmentWake";
 import { showSavedTranscript, useManagedTranscript } from "../state/managedTranscript";
 import { ManagedTranscriptView } from "./chat/ManagedTranscriptView";
+import type { StepRewindUnavailable } from "./chat/timelineRowContext";
+import { managedEnvironmentOwnersAtom } from "../state/plugins";
+import { formatProviderDriverKindLabel } from "../providerModels";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -1478,6 +1481,7 @@ export default function ChatView(props: ChatViewProps) {
     managedTranscript === null ? null : routeThreadDetailRef,
   );
   const managedEnvironmentStatus = useAtomValue(managedEnvironmentStatusAtom(environmentId));
+  const managedEnvironmentOwners = useAtomValue(managedEnvironmentOwnersAtom);
   const showManagedTranscript = showSavedTranscript({
     transcript: managedTranscript,
     live: !activeEnvironmentUnavailable && threadSyncPhase === null,
@@ -1659,6 +1663,32 @@ export default function ChatView(props: ChatViewProps) {
         )
       : [],
   );
+  // Step actions show disabled with their reason rather than vanish: offline on a managed
+  // environment (a click starts it), or for an agent that cannot rewind into a turn.
+  const stepRewindUnavailable: StepRewindUnavailable | undefined =
+    activeEnvironmentUnavailable && activeThread
+      ? managedEnvironmentOwners.has(activeThread.environmentId)
+        ? {
+            offline: {
+              start:
+                managedEnvironmentStatus === "stopped"
+                  ? () => void wakeManagedEnvironment(activeThread.environmentId, "explicit")
+                  : null,
+            },
+            agentNames: new Map(),
+          }
+        : undefined
+      : canOperateThread
+        ? {
+            offline: null,
+            agentNames: new Map(
+              providerStatuses.map((status) => [
+                status.instanceId,
+                status.displayName ?? formatProviderDriverKindLabel(status.driver),
+              ]),
+            ),
+          }
+        : undefined;
   const phase = derivePhase(activeRuntime);
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
@@ -4224,6 +4254,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(stepRewindInstanceIds.size > 0
                     ? { onRewindToStep: onRewindToStepStable, stepRewindInstanceIds }
                     : {})}
+                  {...(stepRewindUnavailable === undefined ? {} : { stepRewindUnavailable })}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}

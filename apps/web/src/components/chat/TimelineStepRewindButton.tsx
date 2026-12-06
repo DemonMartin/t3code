@@ -4,6 +4,7 @@ import { HistoryIcon, PencilIcon, ScissorsIcon } from "lucide-react";
 import { use } from "react";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import type { ChatMessage } from "../../types";
 import {
   TimelineRowActivityCtx,
@@ -30,13 +31,48 @@ function canRewindToStep(projectedItem: OrchestrationV2ProjectedTurnItem): boole
   );
 }
 
-/** Whether the agent that ran the run can rewind into it; it can be another than the current one. */
-function runCanRewind(
-  ctx: Pick<TimelineRowSharedState, "runs" | "stepRewindInstanceIds">,
+export type StepRewindAvailability =
+  | { readonly kind: "enabled" }
+  | { readonly kind: "offline"; readonly start: (() => void) | null }
+  | { readonly kind: "unsupported"; readonly agent: string };
+
+/**
+ * Whether the step actions of run `runId` can run: the agent that ran it (which can be another
+ * than the current one) must rewind into turns, and the environment must be connected. Null
+ * hides them; otherwise they show, disabled with the reason when they cannot run.
+ */
+export function stepRewindAvailability(
+  ctx: Pick<
+    TimelineRowSharedState,
+    "runs" | "stepRewindInstanceIds" | "onRewindToStep" | "stepRewindUnavailable"
+  >,
   runId: RunId,
-): boolean {
+): StepRewindAvailability | null {
   const run = ctx.runs.find((candidate) => candidate.id === runId);
-  return run !== undefined && ctx.stepRewindInstanceIds.has(run.providerInstanceId);
+  if (run === undefined) return null;
+  if (ctx.onRewindToStep !== undefined && ctx.stepRewindInstanceIds.has(run.providerInstanceId))
+    return { kind: "enabled" };
+  const unavailable = ctx.stepRewindUnavailable;
+  if (unavailable === undefined) return null;
+  if (unavailable.offline !== null) return { kind: "offline", start: unavailable.offline.start };
+  return {
+    kind: "unsupported",
+    agent: unavailable.agentNames.get(run.providerInstanceId) ?? run.providerInstanceId,
+  };
+}
+
+function useUnavailableReason(availability: StepRewindAvailability | null) {
+  const gt = useGT();
+  if (availability === null || availability.kind === "enabled") return null;
+  return availability.kind === "offline"
+    ? gt`Start the sandbox to use this`
+    : gt`Not supported by ${{ agent: availability.agent }}`;
+}
+
+/** A disabled step action explains itself on click; offline, the click starts the sandbox. */
+function explainUnavailable(availability: StepRewindAvailability, reason: string) {
+  if (availability.kind === "offline" && availability.start !== null) availability.start();
+  else toastManager.add({ type: "info", title: reason });
 }
 
 /**
@@ -55,13 +91,14 @@ export function SteerRewindButton({
   const gt = useGT();
   const onRewindToStep = ctx.onRewindToStep;
   const runId = projectedItem?.item.runId ?? null;
+  const availability = runId === null ? null : stepRewindAvailability(ctx, runId);
+  const unavailable = useUnavailableReason(availability);
   if (
-    onRewindToStep === undefined ||
+    availability === null ||
     projectedItem === undefined ||
     projectedItem.visibility !== "local" ||
     runId === null ||
-    (message.inputIntent !== "steer" && message.inputIntent !== "promoted_queued_to_steer") ||
-    !runCanRewind(ctx, runId)
+    (message.inputIntent !== "steer" && message.inputIntent !== "promoted_queued_to_steer")
   )
     return null;
   return (
@@ -73,11 +110,16 @@ export function SteerRewindButton({
           variant="ghost"
           data-steer-rewind={projectedItem.sourceItemId}
           disabled={activity.isRevertingCheckpoint || activity.isWorking}
-          onClick={() => onRewindToStep({ itemId: projectedItem.sourceItemId, runId, message })}
+          {...(unavailable === null ? {} : { "aria-disabled": true })}
+          onClick={() =>
+            unavailable !== null
+              ? explainUnavailable(availability, unavailable)
+              : onRewindToStep?.({ itemId: projectedItem.sourceItemId, runId, message })
+          }
           aria-label={gt`Edit from here`}
         />
       }
-      label={<T>Edit from here</T>}
+      label={unavailable ?? <T>Edit from here</T>}
     >
       <PencilIcon className="size-3" />
     </SharedTooltipTrigger>
@@ -101,12 +143,13 @@ export function TimelineStepRewindButton({
   const gt = useGT();
   const onRewindToStep = ctx.onRewindToStep;
   const runId = projectedItem?.item.runId ?? null;
+  const availability = runId === null ? null : stepRewindAvailability(ctx, runId);
+  const unavailable = useUnavailableReason(availability);
   if (
-    onRewindToStep === undefined ||
+    availability === null ||
     projectedItem === undefined ||
     runId === null ||
-    !canRewindToStep(projectedItem) ||
-    !runCanRewind(ctx, runId)
+    !canRewindToStep(projectedItem)
   )
     return null;
 
@@ -121,16 +164,18 @@ export function TimelineStepRewindButton({
             ? { "data-step-cut": projectedItem.sourceItemId }
             : { "data-step-rewind": projectedItem.sourceItemId })}
           disabled={activity.isRevertingCheckpoint || activity.isWorking}
+          {...(unavailable === null ? {} : { "aria-disabled": true })}
           onClick={(event) => {
             // The row itself toggles its details.
             event.stopPropagation();
-            onRewindToStep({ itemId: projectedItem.sourceItemId, runId, only });
+            if (unavailable !== null) explainUnavailable(availability, unavailable);
+            else onRewindToStep?.({ itemId: projectedItem.sourceItemId, runId, only });
           }}
           onKeyDown={(event) => event.stopPropagation()}
           aria-label={only ? gt`Cut out` : gt`Rewind to here`}
         />
       }
-      label={only ? <T>Cut out</T> : <T>Rewind to here</T>}
+      label={unavailable ?? (only ? <T>Cut out</T> : <T>Rewind to here</T>)}
     >
       {only ? <ScissorsIcon className="size-3" /> : <HistoryIcon className="size-3" />}
     </SharedTooltipTrigger>

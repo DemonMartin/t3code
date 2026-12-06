@@ -81,6 +81,11 @@ export interface TimelineRowSharedState {
     | undefined;
   /** The agents (provider instances) whose turns can be rewound into or cut. */
   stepRewindInstanceIds: ReadonlySet<string>;
+  /**
+   * Set where step actions show disabled when they cannot run, instead of hiding: the thread's
+   * environment is not connected, or the agent that ran the turn cannot rewind into it.
+   */
+  stepRewindUnavailable: StepRewindUnavailable | undefined;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
@@ -164,3 +169,10 @@ export type TimelineWorkEntry = Extract<
 >["groupedEntries"][number];
 
 export type TimelineRow = MessagesTimelineRow;
+
+export interface StepRewindUnavailable {
+  /** Set while the thread's environment is not connected; `start` starts it when it can be. */
+  readonly offline: { readonly start: (() => void) | null } | null;
+  /** The display name of each agent (provider instance) the environment reports. */
+  readonly agentNames: ReadonlyMap<string, string>;
+}

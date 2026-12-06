@@ -10193,6 +10193,8 @@
   "bc19acf16bc1916c": "アプリのアクセスのリクエスト",
   "9c65d76ca030950f": "承認を待っています",
   "b7419ed1c775db7e": "プロバイダーのプロセスが終了しています。応答するには実行を中断または再起動してください。",
+  "64f3394359141bef": "Start the sandbox to use this",
+  "2d0c0bd2cbee6093": ["Not supported by ", ["agent"]],
   "6e597eeb80483dda": "ここから編集",
   "fdf610371e2cc193": "Cut out",
   "aeb7897b091b399e": "Rewind to here",

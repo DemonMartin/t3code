@@ -121,6 +121,7 @@ import {
   TimelineRowActivityCtx,
   type WorkGroupViewState,
   type TimelineRow,
+  type StepRewindUnavailable,
 } from "./timelineRowContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
@@ -331,6 +332,8 @@ interface MessagesTimelineProps {
   }) => void;
   /** The agents whose turns can be rewound into; another agent's turn shows no step actions. */
   stepRewindInstanceIds?: ReadonlySet<string>;
+  /** Shows step actions disabled, with the reason, where they cannot run. */
+  stepRewindUnavailable?: StepRewindUnavailable;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
@@ -438,6 +441,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRevertToTurnCount,
   onRewindToStep,
   stepRewindInstanceIds = NO_STEP_REWIND_INSTANCES,
+  stepRewindUnavailable,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
   onRunShellCommand,
@@ -1112,6 +1116,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onRevertToTurnCount,
     onRewindToStep,
     stepRewindInstanceIds,
+    stepRewindUnavailable,
     onRunShellCommand,
     findActive,
     onImageExpand,

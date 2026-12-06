@@ -10515,6 +10515,8 @@
   "bc19acf16bc1916c": "App access request",
   "9c65d76ca030950f": "Waiting for approval",
   "b7419ed1c775db7e": "Provider process is gone. Interrupt or restart the run to respond.",
+  "64f3394359141bef": "Start the sandbox to use this",
+  "2d0c0bd2cbee6093": ["Not supported by ", ["agent"]],
   "6e597eeb80483dda": "Edit from here",
   "fdf610371e2cc193": "Cut out",
   "aeb7897b091b399e": "Rewind to here",

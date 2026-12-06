@@ -10641,6 +10641,8 @@
   "bc19acf16bc1916c": "Begäran om appåtkomst",
   "9c65d76ca030950f": "Väntar på godkännande",
   "b7419ed1c775db7e": "Leverantörsprocessen finns inte längre. Avbryt eller starta om körningen för att svara.",
+  "64f3394359141bef": "Start the sandbox to use this",
+  "2d0c0bd2cbee6093": ["Not supported by ", ["agent"]],
   "6e597eeb80483dda": "Redigera härifrån",
   "fdf610371e2cc193": "Cut out",
   "aeb7897b091b399e": "Rewind to here",
