@@ -14,20 +14,26 @@ export const environmentShellOverlaysAtom = Atom.make<
   ReadonlyMap<EnvironmentId, OrchestrationV2ShellSnapshot>
 >(new Map()).pipe(Atom.keepAlive, Atom.withLabel("environment-shell-overlays"));
 
-/** A thread's row from the overlay replaces the cached one when it is at least as new. */
+/**
+ * A thread's row from the overlay replaces the cached one when it is newer; at the same time the
+ * newer snapshot (by sequence) wins. So whichever source saw a row last shows it, and a row never
+ * goes back to older data as the sources change.
+ */
 export function overlayShellSnapshot(
   cached: OrchestrationV2ShellSnapshot | null,
   overlay: OrchestrationV2ShellSnapshot,
 ): OrchestrationV2ShellSnapshot {
   if (cached === null) return overlay;
+  const overlayNewer = overlay.snapshotSequence >= cached.snapshotSequence;
   const newer = new Map(overlay.threads.map((thread) => [thread.id, thread] as const));
   let changed = false;
   const threads = cached.threads.map((thread) => {
     const seen = newer.get(thread.id);
     if (seen === undefined) return thread;
     newer.delete(thread.id);
-    if (DateTime.toEpochMillis(seen.updatedAt) < DateTime.toEpochMillis(thread.updatedAt))
-      return thread;
+    const seenAt = DateTime.toEpochMillis(seen.updatedAt);
+    const cachedAt = DateTime.toEpochMillis(thread.updatedAt);
+    if (seenAt < cachedAt || (seenAt === cachedAt && !overlayNewer)) return thread;
     changed ||= seen !== thread;
     return seen;
   });
@@ -49,15 +55,27 @@ export function overlayShellSnapshot(
   };
 }
 
-/** The state views read: the overlay applies while the shell is not live or synchronizing. */
+/**
+ * The state views read. Until the shell is live the overlay merges with whatever this client
+ * holds, synchronizing included, so a list does not fall back to this device's older cache on
+ * the way to live data. A live shell stands alone once it is at least as new as the overlay.
+ */
 export function withShellOverlay(
   state: EnvironmentShellState,
   overlay: OrchestrationV2ShellSnapshot | undefined,
 ): EnvironmentShellState {
-  if (overlay === undefined || (state.status !== "empty" && state.status !== "cached"))
-    return state;
+  if (overlay === undefined) return state;
   const cached = Option.getOrNull(state.snapshot);
+  if (
+    state.status === "live" &&
+    (cached === null || cached.snapshotSequence >= overlay.snapshotSequence)
+  )
+    return state;
   const snapshot = overlayShellSnapshot(cached, overlay);
   if (snapshot === cached) return state;
-  return { ...state, snapshot: Option.some(snapshot), status: "cached" };
+  return {
+    ...state,
+    snapshot: Option.some(snapshot),
+    status: state.status === "empty" ? "cached" : state.status,
+  };
 }
