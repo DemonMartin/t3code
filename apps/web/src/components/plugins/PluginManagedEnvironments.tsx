@@ -15,11 +15,12 @@ export function PluginManagedEnvironments() {
   const execute = useAtomCommand(serverEnvironment.executePluginCommand, { reportFailure: false });
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
   const remove = useAtomCommand(environmentCatalog.removePluginManaged, { reportFailure: false });
-  const ports = useRef({ execute, connect, remove });
+  const setRunning = useAtomCommand(environmentCatalog.setManagedRunning, { reportFailure: false });
+  const ports = useRef({ execute, connect, remove, setRunning });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the long-lived discovery worker connected to current runtime command handlers.
   useEffect(() => {
-    ports.current = { execute, connect, remove };
-  }, [execute, connect, remove]);
+    ports.current = { execute, connect, remove, setRunning };
+  }, [execute, connect, remove, setRunning]);
   const actor = useRef<ReturnType<typeof createManagedPluginConnections> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns automatic registrations in the external connection catalog for this client lifetime.
   useEffect(() => {
@@ -37,6 +38,8 @@ export function PluginManagedEnvironments() {
         const result = await ports.current.remove(input);
         if (result._tag !== "Success") throw new Error("Removal failed");
       },
+      setRunning: (environmentId, running) =>
+        void ports.current.setRunning({ environmentId, running }),
       allowLoopback: () =>
         readLocalApi() !== null ||
         ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location?.hostname ?? ""),

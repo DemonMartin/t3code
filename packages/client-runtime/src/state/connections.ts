@@ -232,6 +232,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.retryNow(environmentId)),
       ),
   });
+  const setManagedRunning = createRuntimeCommand(runtime, {
+    label: "environment-catalog:set-managed-running",
+    execute: (input: { readonly environmentId: EnvironmentIdType; readonly running: boolean }) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) =>
+          registry.setManagedRunning(input.environmentId, input.running),
+        ),
+      ),
+  });
   const checkHttpOrigin = createCheckHttpOriginCommand(runtime);
 
   return {
@@ -251,6 +260,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     setLabel,
     removeRelayEnvironments,
     retryNow,
+    setManagedRunning,
     checkHttpOrigin,
     setEnabled,
   };

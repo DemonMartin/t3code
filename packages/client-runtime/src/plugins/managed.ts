@@ -91,9 +91,12 @@ export function createManagedPluginConnections(ports: {
     readonly managedBy: PluginConnectionOwner;
   }) => Promise<void>;
   readonly allowLoopback: (owner: EnvironmentId) => boolean;
+  /** Lets the environment connect only while its plugin reports it running. */
+  readonly setRunning: (environmentId: EnvironmentId, running: boolean) => void;
   readonly now?: () => number;
 }) {
   const pending = new Map<string, Promise<void>>();
+  const reportedRunning = new Map<EnvironmentId, boolean>();
   const retries = new Map<string, { count: number; after: number }>();
   let closed = false;
   let latest: readonly ManagedPluginEnvironment[] = [];
@@ -109,6 +112,15 @@ export function createManagedPluginConnections(ports: {
   ) => {
     latest = resources;
     const jobs: Promise<void>[] = [];
+    if (!closed)
+      for (const resource of resources) {
+        const environmentId = EnvironmentId.make(resource.environmentId);
+        if (environmentId === resource.owner.environmentId) continue;
+        const running = resource.state === "running";
+        if (reportedRunning.get(environmentId) === running) continue;
+        reportedRunning.set(environmentId, running);
+        ports.setRunning(environmentId, running);
+      }
     const removeGone = (environmentId: EnvironmentId, owner: PluginConnectionOwner) => {
       const key = `${owner.environmentId}:${owner.pluginId}:${environmentId}`;
       const inFlight = pending.get(key);

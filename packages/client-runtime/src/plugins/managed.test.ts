@@ -66,6 +66,7 @@ it("registers once per client, retains stopped connections, and removes only its
       calls.push("remove");
     },
     allowLoopback: () => false,
+    setRunning: () => {},
   });
   await actor.reconcile([source()], new Map());
   expect(calls).toEqual(["pair", "connect"]);
@@ -93,6 +94,7 @@ it("coalesces concurrent advertisements and does not pair a sandbox deleted duri
     },
     remove: async () => {},
     allowLoopback: () => false,
+    setRunning: () => {},
   });
   const first = actor.reconcile([source()], new Map());
   const second = actor.reconcile([source()], new Map());
@@ -116,6 +118,7 @@ it("never consumes a pairing token for a different advertised origin or a manual
     },
     remove: async () => {},
     allowLoopback: () => false,
+    setRunning: () => {},
     now: () => 0,
   });
   await actor.reconcile([source()], new Map([[guest, saved(false)]]));
@@ -137,6 +140,7 @@ it("does not treat a remote controller Docker loopback address as local", async 
     connect: async () => {},
     remove: async () => {},
     allowLoopback: () => true,
+    setRunning: () => {},
   });
   await actor.reconcile([source({ url: "http://127.0.0.1:1234" })], new Map());
   expect(requests).toBe(0);
@@ -196,6 +200,7 @@ it("removes its saved connection once the owner's loaded list no longer has it",
       removed.push(input.environmentId);
     },
     allowLoopback: () => false,
+    setRunning: () => {},
   });
   const entries = new Map([[guest, saved()]]);
   // Not loaded yet: absence proves nothing.
@@ -215,5 +220,30 @@ it("removes its saved connection once the owner's loaded list no longer has it",
   expect(removed).toEqual([]);
   await actor.reconcile([], entries, new Set([managedPluginOwnerKey(owner)]));
   expect(removed).toEqual([guest]);
+  actor.close();
+});
+
+it("lets a managed environment connect only while its plugin reports it running, before pairing", async () => {
+  const calls: string[] = [];
+  const actor = createManagedPluginConnections({
+    execute: async () => {
+      calls.push("pair");
+      return { $t3: "secret", value: "https://guest.test/pair#token=fixture" };
+    },
+    connect: async () => {
+      calls.push("connect");
+    },
+    remove: async () => {},
+    allowLoopback: () => false,
+    setRunning: (environmentId, running) => {
+      calls.push(`${environmentId}:${running}`);
+    },
+  });
+  const entries = new Map([[guest, saved()]]);
+  await actor.reconcile([source({ state: "stopped" })], entries);
+  await actor.reconcile([source({ state: "stopped" })], entries);
+  expect(calls).toEqual(["guest:false"]);
+  await actor.reconcile([source({ state: "running" })], new Map());
+  expect(calls).toEqual(["guest:false", "guest:true", "pair", "connect"]);
   actor.close();
 });

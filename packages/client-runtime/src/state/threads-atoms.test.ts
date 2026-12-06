@@ -141,6 +141,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     setLabel: () => Effect.die("Unexpected label update"),
     removeRelayEnvironments: () => Effect.die("Unexpected environment removal"),
     retryNow: () => Effect.void,
+    setManagedRunning: () => Effect.void,
     setEnabled: () => Effect.die("Unexpected environment toggle"),
     setCompatibility: () => Effect.die("Unexpected compatibility update"),
     state: () => SubscriptionRef.get(supervisor.state),

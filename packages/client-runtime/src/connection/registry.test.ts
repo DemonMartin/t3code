@@ -1614,6 +1614,45 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("connects a plugin-managed environment only while its plugin reports it running", () =>
+    Effect.gen(function* () {
+      const owner = { environmentId: TARGET.environmentId, pluginId: "sandboxes" };
+      const harness = yield* makeHarness([], [], []);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        expect(
+          yield* registry.register(
+            new BearerConnectionRegistration({
+              target: BEARER_TARGET,
+              profile: new BearerConnectionProfile({ ...BEARER_PROFILE, managedBy: owner }),
+              credential: BEARER_CREDENTIAL,
+            }),
+          ),
+        ).toBe(true);
+        expect(yield* registry.state(BEARER_TARGET.environmentId)).toMatchObject({
+          desired: false,
+          phase: "available",
+        });
+        yield* registry.setManagedRunning(BEARER_TARGET.environmentId, true);
+        yield* awaitConnectionState(
+          registry,
+          BEARER_TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
+        yield* registry.setManagedRunning(BEARER_TARGET.environmentId, false);
+        yield* awaitConnectionState(
+          registry,
+          BEARER_TARGET.environmentId,
+          (state) => !state.desired && state.phase === "available",
+        );
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)?.enabled,
+        ).toBe(true);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("keeps the runtime registered when durable removal fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([RELAY_TARGET], [], [], {
