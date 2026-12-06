@@ -3545,7 +3545,7 @@ export default function ChatView(props: ChatViewProps) {
       args[4] === undefined
     ) {
       const { environmentId: stoppedEnvironmentId } = activeThread;
-      const wake = wakeManagedEnvironment(stoppedEnvironmentId);
+      const wake = wakeManagedEnvironment(stoppedEnvironmentId, "send");
       if (wake !== null) {
         args[0]?.preventDefault();
         setSendWhenStartedThreadKey(routeThreadKey);

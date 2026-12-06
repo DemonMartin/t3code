@@ -228,7 +228,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 <Button
                   size="xs"
                   variant="ghost"
-                  onClick={() => void wakeManagedEnvironment(environmentId)}
+                  onClick={() => void wakeManagedEnvironment(environmentId, "explicit")}
                 >
                   {managedResumeLabel}
                 </Button>

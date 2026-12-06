@@ -7,6 +7,7 @@ import { msg } from "gt-react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { m } from "../i18n/messages";
+import type { ManagedWakeReason } from "../components/plugins/managedEnvironmentWakePolicy";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { managedPluginEnvironmentsAtom } from "./plugins";
 import { serverEnvironment } from "./server";
@@ -115,9 +116,12 @@ function untilConnected(environmentId: EnvironmentId): Promise<boolean> {
 /**
  * Starts a stopped managed environment and waits for its connection. Null when the environment
  * is not one that is stopped or starting, so the caller carries on as for any other machine.
- * Concurrent callers share one start.
+ * Concurrent callers share one start. `reason` goes to the plugin with the resume.
  */
-export function wakeManagedEnvironment(environmentId: EnvironmentId): Promise<boolean> | null {
+export function wakeManagedEnvironment(
+  environmentId: EnvironmentId,
+  reason: ManagedWakeReason,
+): Promise<boolean> | null {
   const running = inFlight.get(environmentId);
   if (running) return running;
   const resource = readManagedEnvironment(environmentId);
@@ -130,7 +134,10 @@ export function wakeManagedEnvironment(environmentId: EnvironmentId): Promise<bo
       const outcome = await runAtomCommand(
         appAtomRegistry,
         serverEnvironment.executePluginCommand,
-        { environmentId: resource.owner.environmentId, input: resume },
+        {
+          environmentId: resource.owner.environmentId,
+          input: { ...resume, input: { ...resume.input, reason } },
+        },
         { label: "managed-environment:resume", reportFailure: false },
       );
       if (outcome._tag !== "Success") return false;
