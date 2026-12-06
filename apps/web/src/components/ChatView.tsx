@@ -454,8 +454,11 @@ import { usePluginLaunchOptions } from "./chat/usePluginLaunchOptions";
 import { pluginLaunchContextWithOptions } from "@t3tools/client-runtime/plugins";
 import {
   managedEnvironmentDidNotStart,
+  managedEnvironmentStatusAtom,
   wakeManagedEnvironment,
 } from "../state/managedEnvironmentWake";
+import { showSavedTranscript, useManagedTranscript } from "../state/managedTranscript";
+import { ManagedTranscriptView } from "./chat/ManagedTranscriptView";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -1467,6 +1470,19 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
+  const managedTranscript = useManagedTranscript(
+    serverThread === null ? null : routeThreadRef,
+    serverThread?.updatedAt ?? null,
+  );
+  const localDetailUpdatedAt = useThreadUpdatedAt(
+    managedTranscript === null ? null : routeThreadDetailRef,
+  );
+  const managedEnvironmentStatus = useAtomValue(managedEnvironmentStatusAtom(environmentId));
+  const showManagedTranscript = showSavedTranscript({
+    transcript: managedTranscript,
+    live: !activeEnvironmentUnavailable && threadSyncPhase === null,
+    localUpdatedAt: serverProjection === null ? null : localDetailUpdatedAt,
+  });
   const activeProjectIsScratch =
     activeProject !== null &&
     isScratchProject(
@@ -4115,6 +4131,15 @@ export default function ChatView(props: ChatViewProps) {
                   canOperateThread={canOperateThread}
                   threadDetailRef={routeThreadDetailRef}
                   hiddenItemIds={agentViewActive ? outsideAgentContext : null}
+                  savedCopy={
+                    showManagedTranscript && managedTranscript !== null ? (
+                      <ManagedTranscriptView
+                        transcript={managedTranscript}
+                        starting={managedEnvironmentStatus === "starting"}
+                        bottomInset={composerReservedHeight}
+                      />
+                    ) : null
+                  }
                   onSwitchProvider={switchProviderStable}
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
