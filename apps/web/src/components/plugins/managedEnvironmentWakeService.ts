@@ -46,7 +46,8 @@ function showStartToast(environmentId: EnvironmentId, job: Promise<boolean>) {
   });
 }
 
-function activeThreadEnvironmentId(router: AppRouter): string | null {
+/** The environment of the server thread on screen, if any. */
+export function activeThreadEnvironmentId(router: AppRouter): string | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   return target?.kind === "server" ? target.threadRef.environmentId : null;
 }

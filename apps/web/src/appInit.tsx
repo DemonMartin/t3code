@@ -57,6 +57,7 @@ import {
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
+import { startManagedEnvironmentTouch } from "./components/plugins/managedEnvironmentTouch";
 import { startManagedEnvironmentWake } from "./components/plugins/managedEnvironmentWakeService";
 import { startManagedEnvironmentShells } from "./state/managedEnvironmentShells";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -300,6 +301,7 @@ export function startAppServices(): AppRouter {
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
   startManagedEnvironmentWake(router);
+  startManagedEnvironmentTouch(router);
   startManagedEnvironmentShells();
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
