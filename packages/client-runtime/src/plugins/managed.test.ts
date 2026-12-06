@@ -7,6 +7,9 @@ import {
   createManagedPluginConnections,
   managedEnvironmentOwners,
   managedEnvironmentWakeStep,
+  managedOfflineCatalogEntries,
+  managedPluginOwnerKey,
+  withManagedOfflineEntries,
   type ManagedPluginEnvironment,
 } from "./managed.ts";
 const controller = EnvironmentId.make("controller");
@@ -168,4 +171,49 @@ it("starts a managed environment only while it is stopped and its plugin can res
   }
   // Not a managed environment, or its plugin has not answered yet.
   expect(managedEnvironmentWakeStep(undefined)).toBeNull();
+});
+
+it("lists every managed environment the device has not paired, and the saved connection wins", () => {
+  const offline = managedOfflineCatalogEntries([
+    source({ state: "stopped" }),
+    source({ environmentId: "gone", state: "deleted" }),
+    source({ environmentId: controller }),
+  ]);
+  expect([...offline.keys()]).toEqual([guest]);
+  expect(offline.get(guest)?.target.label).toBe("Guest");
+  expect(Option.isNone(offline.get(guest)!.profile)).toBe(true);
+  const empty = new Map<EnvironmentId, ConnectionCatalogEntry>();
+  expect(withManagedOfflineEntries(empty, offline).get(guest)).toBe(offline.get(guest));
+  const paired = new Map([[guest, saved()]]);
+  expect(withManagedOfflineEntries(paired, offline)).toBe(paired);
+});
+it("removes its saved connection once the owner's loaded list no longer has it", async () => {
+  const removed: string[] = [];
+  const actor = createManagedPluginConnections({
+    execute: async () => ({}),
+    connect: async () => {},
+    remove: async (input) => {
+      removed.push(input.environmentId);
+    },
+    allowLoopback: () => false,
+  });
+  const entries = new Map([[guest, saved()]]);
+  // Not loaded yet: absence proves nothing.
+  await actor.reconcile([], entries);
+  expect(removed).toEqual([]);
+  await actor.reconcile(
+    [source({ state: "stopped" })],
+    entries,
+    new Set([managedPluginOwnerKey(owner)]),
+  );
+  expect(removed).toEqual([]);
+  await actor.reconcile(
+    [],
+    new Map([[guest, saved(false)]]),
+    new Set([managedPluginOwnerKey(owner)]),
+  );
+  expect(removed).toEqual([]);
+  await actor.reconcile([], entries, new Set([managedPluginOwnerKey(owner)]));
+  expect(removed).toEqual([guest]);
+  actor.close();
 });

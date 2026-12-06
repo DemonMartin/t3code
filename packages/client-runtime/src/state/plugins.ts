@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { type Atom as AtomType, Atom, AsyncResult } from "effect/reactivity";
 
 import { pluginThreadDetailsViews } from "../plugins.ts";
+import { managedPluginOwnerKey } from "../plugins/managed.ts";
 
 export interface PluginEnvironmentStatus {
   readonly key: string;
@@ -132,11 +133,53 @@ export function createPluginSummaryAtoms(input: {
           ),
     ),
   );
-  return { pluginCatalogsAtom, pluginStatusByEnvironmentAtom, managedPluginEnvironmentsAtom };
+  /**
+   * The owners (`managedPluginOwnerKey`) whose managed-environment lists have loaded, so an
+   * environment missing from one is known to be gone rather than not yet reported.
+   */
+  const managedPluginViewsLoadedAtom = Atom.make((get): ReadonlySet<string> => {
+    const next = new Set<string>();
+    for (const { environmentId, catalog } of get(pluginCatalogsAtom)) {
+      for (const plugin of catalog?.plugins ?? []) {
+        if (plugin.status !== "active") continue;
+        const views = plugin.views.filter((view) => view.location === "managed-environments");
+        if (
+          views.length > 0 &&
+          views.every((view) =>
+            AsyncResult.isSuccess(
+              get(
+                input.pluginView({
+                  environmentId,
+                  input: { pluginId: plugin.id, viewId: view.id },
+                }),
+              ),
+            ),
+          )
+        )
+          next.add(managedPluginOwnerKey({ environmentId, pluginId: plugin.id }));
+      }
+    }
+    const previous = Option.getOrNull(get.self<ReadonlySet<string>>());
+    return previous !== null &&
+      previous.size === next.size &&
+      [...next].every((key) => previous.has(key))
+      ? previous
+      : next;
+  });
+  return {
+    pluginCatalogsAtom,
+    pluginStatusByEnvironmentAtom,
+    managedPluginEnvironmentsAtom,
+    managedPluginViewsLoadedAtom,
+  };
 }
 
 export {
   createManagedPluginConnections,
   managedEnvironmentOwners,
   managedEnvironmentWakeStep,
+  managedOfflineCatalogEntries,
+  managedPluginOwnerKey,
+  withManagedOfflineEntries,
+  type ManagedPluginEnvironment,
 } from "../plugins/managed.ts";

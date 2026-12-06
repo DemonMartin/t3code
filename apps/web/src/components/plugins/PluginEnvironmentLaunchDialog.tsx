@@ -21,7 +21,7 @@ export function PluginEnvironmentLaunchDialog(props: {
   onAccepted?: (input: PluginInput) => void;
 }) {
   const resources = useAtomValue(managedPluginEnvironmentsAtom);
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const catalog = useAtomValue(environmentCatalog.registeredCatalogValueAtom);
   const navigate = useNavigate();
   const opened = useRef(false);
   const destination = pluginLaunchDestination(

@@ -4,13 +4,14 @@ import { useEffect, useRef } from "react";
 import { readLocalApi } from "../../localApi";
 import { environmentCatalog } from "../../connection/catalog";
 import { connectPairing } from "../../connection/onboarding";
-import { managedPluginEnvironmentsAtom } from "../../state/plugins";
+import { managedPluginEnvironmentsAtom, managedPluginViewsLoadedAtom } from "../../state/plugins";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function PluginManagedEnvironments() {
   const resources = useAtomValue(managedPluginEnvironmentsAtom);
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const loadedOwners = useAtomValue(managedPluginViewsLoadedAtom);
+  const catalog = useAtomValue(environmentCatalog.registeredCatalogValueAtom);
   const execute = useAtomCommand(serverEnvironment.executePluginCommand, { reportFailure: false });
   const connect = useAtomCommand(connectPairing, { reportFailure: false });
   const remove = useAtomCommand(environmentCatalog.removePluginManaged, { reportFailure: false });
@@ -47,7 +48,7 @@ export function PluginManagedEnvironments() {
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconciles controller advertisements with persisted local connections after either source changes.
   useEffect(() => {
-    if (catalog.isReady) void actor.current?.reconcile(resources, catalog.entries);
-  }, [resources, catalog]);
+    if (catalog.isReady) void actor.current?.reconcile(resources, catalog.entries, loadedOwners);
+  }, [resources, catalog, loadedOwners]);
   return null;
 }

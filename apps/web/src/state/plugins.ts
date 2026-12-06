@@ -9,12 +9,16 @@ import { environmentCatalog } from "../connection/catalog";
 import { environmentSummaries } from "./presentation";
 import { serverEnvironment } from "./server";
 
-export const { pluginCatalogsAtom, pluginStatusByEnvironmentAtom, managedPluginEnvironmentsAtom } =
-  createPluginSummaryAtoms({
-    connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
-    pluginCatalog: serverEnvironment.pluginCatalog,
-    pluginView: serverEnvironment.pluginView,
-  });
+export const {
+  pluginCatalogsAtom,
+  pluginStatusByEnvironmentAtom,
+  managedPluginEnvironmentsAtom,
+  managedPluginViewsLoadedAtom,
+} = createPluginSummaryAtoms({
+  connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
+  pluginCatalog: serverEnvironment.pluginCatalog,
+  pluginView: serverEnvironment.pluginView,
+});
 
 /**
  * The owning environment of every plugin-managed environment. Such an environment runs one

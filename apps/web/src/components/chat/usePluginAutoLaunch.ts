@@ -170,7 +170,9 @@ function beginPluginLaunch(
     pluginLaunchDestination(
       get(managedPluginEnvironmentsAtom),
       (environmentId) =>
-        get(environmentCatalog.catalogValueAtom).entries.has(EnvironmentId.make(environmentId)),
+        get(environmentCatalog.registeredCatalogValueAtom).entries.has(
+          EnvironmentId.make(environmentId),
+        ),
       { environmentId: launch.environmentId, pluginId: launch.pluginId, requestId },
     ),
   );
