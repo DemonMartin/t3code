@@ -445,6 +445,7 @@ import {
   returnLaunchAttachments,
   takeLaunchAttachments,
   usePluginAutoLauncher,
+  useUnavailableAutoLauncher,
   usePluginAutoLaunchSend,
   usePluginLaunch,
 } from "./chat/usePluginAutoLaunch";
@@ -1587,6 +1588,10 @@ export default function ChatView(props: ChatViewProps) {
   const pluginAutoLaunch = usePluginAutoLauncher({
     environmentId: pluginAutoLaunchEnvironmentId,
     threadId,
+    unsentDraft: isLocalDraftThread && !envLocked && !draftThread?.promotedTo,
+  });
+  const unavailableAutoLauncher = useUnavailableAutoLauncher({
+    environmentId: pluginAutoLaunchEnvironmentId,
     unsentDraft: isLocalDraftThread && !envLocked && !draftThread?.promotedTo,
   });
 
@@ -3621,6 +3626,25 @@ export default function ChatView(props: ChatViewProps) {
       );
       return;
     }
+    if (pluginAutoLaunch === null && unavailableAutoLauncher !== null) {
+      // New chats here start through a launcher (a sandbox); without it this one would quietly
+      // start on the machine itself, so it is held back instead.
+      args[0]?.preventDefault();
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Message not sent")),
+          description: unavailableAutoLauncher.loading
+            ? m(
+                msg`${{ title: unavailableAutoLauncher.title }} is still loading. Send again in a moment.`,
+              )
+            : m(
+                msg`${{ title: unavailableAutoLauncher.title }} is not running, so this chat would start outside it. Restart it in Settings → Plugins (Retry plugin), then send again.`,
+              ),
+        }),
+      );
+      return;
+    }
     // A direct annotation or a detached dictation carries content the draft does not hold.
     const launchContent = launcherDraftContent(
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -4456,7 +4480,13 @@ export default function ChatView(props: ChatViewProps) {
                                     ? openUsageLimits
                                     : undefined
                                 }
-                                environmentUnavailable={activeEnvironmentUnavailableState}
+                                environmentUnavailable={
+                                  // A stopped or starting sandbox is not a dead end: sending
+                                  // starts it and the message goes out once it is connected.
+                                  managedEnvironmentStatus !== null
+                                    ? null
+                                    : activeEnvironmentUnavailableState
+                                }
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}

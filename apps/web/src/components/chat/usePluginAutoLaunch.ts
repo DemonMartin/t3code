@@ -60,9 +60,14 @@ export function usePluginAutoLauncher(input: {
 }): PluginAutoLaunchControl | null {
   const catalogs = useAtomValue(pluginCatalogsAtom);
   const optedOut = useAtomValue(autoLaunchOptOutsAtom).has(input.threadId);
-  const launcher = input.unsentDraft
-    ? pluginAutoLauncher(catalogs.find((row) => row.environmentId === input.environmentId)?.catalog)
-    : null;
+  const catalog = catalogs.find((row) => row.environmentId === input.environmentId)?.catalog;
+  const launcher = input.unsentDraft ? pluginAutoLauncher(catalog) : null;
+  if (launcher !== null)
+    rememberLauncher(
+      input.environmentId,
+      launcher.pluginId,
+      catalog?.plugins.find((plugin) => plugin.id === launcher.pluginId)?.name ?? launcher.title,
+    );
   if (launcher === null) return null;
   const { threadId } = input;
   return {
@@ -77,6 +82,61 @@ export function usePluginAutoLauncher(input: {
         return next;
       }),
   };
+}
+
+// Environments whose new drafts start through a launcher, remembered across reloads. A draft on
+// one of them must not quietly start on the machine itself while that launcher is missing (its
+// plugin crashed, or the catalog has not loaded yet after a reload).
+const LAUNCHERS_KEY = "t3code:auto-launchers";
+type RememberedLaunchers = Record<string, { readonly pluginId: string; readonly title: string }>;
+function rememberedLaunchers(): RememberedLaunchers {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(LAUNCHERS_KEY) ?? "{}");
+    return value !== null && typeof value === "object" ? (value as RememberedLaunchers) : {};
+  } catch {
+    return {};
+  }
+}
+function writeLaunchers(next: RememberedLaunchers) {
+  try {
+    localStorage.setItem(LAUNCHERS_KEY, JSON.stringify(next));
+  } catch {}
+}
+function rememberLauncher(environmentId: EnvironmentId, pluginId: string, title: string) {
+  const current = rememberedLaunchers();
+  const known = current[environmentId];
+  if (known?.pluginId === pluginId && known.title === title) return;
+  writeLaunchers({ ...current, [environmentId]: { pluginId, title } });
+}
+
+function forgetLauncher(environmentId: EnvironmentId) {
+  const next = { ...rememberedLaunchers() };
+  delete next[environmentId];
+  writeLaunchers(next);
+}
+
+/**
+ * Why an unsent draft whose environment normally starts new chats through a launcher cannot
+ * right now, or null. A plugin the user disabled or removed, or one that dropped its launcher,
+ * is forgotten instead: drafts then start on the machine as they would without it.
+ */
+export function useUnavailableAutoLauncher(input: {
+  readonly environmentId: EnvironmentId;
+  readonly unsentDraft: boolean;
+}): { readonly title: string; readonly loading: boolean } | null {
+  const catalogs = useAtomValue(pluginCatalogsAtom);
+  if (!input.unsentDraft) return null;
+  const known = rememberedLaunchers()[input.environmentId];
+  if (!known) return null;
+  const catalog = catalogs.find((row) => row.environmentId === input.environmentId)?.catalog;
+  if (!catalog) return { title: known.title, loading: true };
+  if (pluginAutoLauncher(catalog) !== null) return null;
+  const plugin = catalog.plugins.find((candidate) => candidate.id === known.pluginId);
+  if (!plugin || plugin.status === "active" || plugin.status === "disabled") {
+    forgetLauncher(input.environmentId);
+    return null;
+  }
+  return { title: known.title, loading: plugin.status === "restarting" };
 }
 
 /** A first send a plugin took, until its thread exists or the plugin drops the launch. */

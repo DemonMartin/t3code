@@ -6429,6 +6429,12 @@
   "5646c41fc4410bc4": "Nicht verbunden: Nachricht nicht gesendet",
   "02da35530eecabd3": "Deine vorherige Nachricht wird noch gesendet.",
   "3c5a55eb59f37122": "Sende erneut, sobald sie durch ist oder fehlschlägt.",
+  "28846ef77c2a6f87": "Nachricht nicht gesendet",
+  "1b123f499faabee8": [["title"], " lädt noch. Sende gleich noch einmal."],
+  "5864dc088ee97add": [
+    ["title"],
+    " läuft nicht, daher würde dieser Chat außerhalb davon starten. Starte es unter Einstellungen → Plugins (Plugin erneut versuchen) neu und sende dann noch einmal."
+  ],
   "696b026b87e24dcc": "Das Eingabefeld ist nicht bereit",
   "01988d83c978dcb0": "Versuche, die Auswahl zu zitieren, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
   "b10f802fa3f8a882": "Versuche zu antworten, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
@@ -11388,7 +11394,6 @@
   "27b3fb9f9f6222c1": "Im Hintergrund gestartet",
   "8165e9cbb12d15bc": "Öffnen",
   "2fc7da2ccaeffac9": "Nachricht wurde möglicherweise nicht gesendet",
-  "28846ef77c2a6f87": "Nachricht nicht gesendet",
   "8ffd6203ffaceda4": "Dein neuer Entwurf wurde behalten. Kopiere die fehlgeschlagene Nachricht, um sie erneut zu senden.",
   "c069c56a37d2e044": "Dein neuer Entwurf wurde behalten.",
   "39ca71ea767d048c": "Die Zwischenablage-API ist beim Kopieren der fehlgeschlagenen Nachricht nicht verfügbar.",

@@ -6362,6 +6362,12 @@
   "5646c41fc4410bc4": "Não conectado: mensagem não enviada",
   "02da35530eecabd3": "Ainda enviando sua mensagem anterior.",
   "3c5a55eb59f37122": "Envie novamente quando ela for enviada ou falhar.",
+  "28846ef77c2a6f87": "Mensagem não enviada",
+  "1b123f499faabee8": [["title"], " ainda está carregando. Envie novamente em um instante."],
+  "5864dc088ee97add": [
+    ["title"],
+    " não está em execução, então este chat começaria fora dele. Reinicie-o em Configurações → Plugins (Tentar plugin novamente) e envie de novo."
+  ],
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
   "01988d83c978dcb0": "Tente citar a seleção depois que a conexão ou a resposta pendente for resolvida.",
   "b10f802fa3f8a882": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
@@ -11296,7 +11302,6 @@
   "27b3fb9f9f6222c1": "Iniciado em segundo plano",
   "8165e9cbb12d15bc": "Abrir",
   "2fc7da2ccaeffac9": "A mensagem pode não ter sido enviada",
-  "28846ef77c2a6f87": "Mensagem não enviada",
   "8ffd6203ffaceda4": "Seu novo rascunho foi mantido. Copie a mensagem que falhou para enviá-la novamente.",
   "c069c56a37d2e044": "Seu novo rascunho foi mantido.",
   "39ca71ea767d048c": "A API da área de transferência não está disponível ao copiar a mensagem com falha.",

@@ -7072,6 +7072,12 @@
   "5646c41fc4410bc4": "Brak połączenia: wiadomość nie została wysłana",
   "02da35530eecabd3": "Trwa jeszcze wysyłanie Twojej poprzedniej wiadomości.",
   "3c5a55eb59f37122": "Wyślij ponownie, gdy się powiedzie albo nie powiedzie.",
+  "28846ef77c2a6f87": "Wiadomość nie została wysłana",
+  "1b123f499faabee8": [["title"], " wciąż się ładuje. Wyślij ponownie za chwilę."],
+  "5864dc088ee97add": [
+    ["title"],
+    " nie działa, więc ten czat zacząłby się poza nim. Uruchom go ponownie w Ustawienia → Wtyczki (Ponów wtyczkę), a potem wyślij ponownie."
+  ],
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
   "01988d83c978dcb0": "Spróbuj zacytować zaznaczenie po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
   "b10f802fa3f8a882": "Spróbuj odpowiedzieć po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
@@ -12273,7 +12279,6 @@
   "27b3fb9f9f6222c1": "Uruchomiono w tle",
   "8165e9cbb12d15bc": "Otwórz",
   "2fc7da2ccaeffac9": "Wiadomość mogła nie zostać wysłana",
-  "28846ef77c2a6f87": "Wiadomość nie została wysłana",
   "8ffd6203ffaceda4": "Twoja nowa wersja robocza została zachowana. Skopiuj nieudaną wiadomość, aby wysłać ją ponownie.",
   "c069c56a37d2e044": "Twoja nowa wersja robocza została zachowana.",
   "39ca71ea767d048c": "Clipboard API jest niedostępne podczas kopiowania nieudanej wiadomości.",

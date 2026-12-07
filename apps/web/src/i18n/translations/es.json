@@ -6355,6 +6355,12 @@
   "5646c41fc4410bc4": "Sin conexión: mensaje no enviado",
   "02da35530eecabd3": "Aún se está enviando tu mensaje anterior.",
   "3c5a55eb59f37122": "Vuelve a enviar cuando se complete o falle.",
+  "28846ef77c2a6f87": "Mensaje no enviado",
+  "1b123f499faabee8": [["title"], " todavía se está cargando. Vuelve a enviarlo en un momento."],
+  "5864dc088ee97add": [
+    ["title"],
+    " no se está ejecutando, así que este chat empezaría fuera de él. Reinícialo en Ajustes → Plugins (Reintentar plugin) y vuelve a enviarlo."
+  ],
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "01988d83c978dcb0": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
@@ -11260,7 +11266,6 @@
   "27b3fb9f9f6222c1": "Iniciado en segundo plano",
   "8165e9cbb12d15bc": "Abrir",
   "2fc7da2ccaeffac9": "Puede que el mensaje no se haya enviado",
-  "28846ef77c2a6f87": "Mensaje no enviado",
   "8ffd6203ffaceda4": "Se conservó tu borrador nuevo. Copia el mensaje fallido para volver a enviarlo.",
   "c069c56a37d2e044": "Se conservó tu borrador nuevo.",
   "39ca71ea767d048c": "La API del portapapeles no está disponible al copiar el mensaje fallido.",
