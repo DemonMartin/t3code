@@ -25,9 +25,16 @@ const SavedTranscript = Schema.Struct({
   items: Schema.Array(SavedTranscriptItem),
   cachedAt: Schema.optional(Schema.NullOr(Schema.Number)),
 });
+// The plugin answers in pages that fit the host's message limit; `next` is the following page's
+// cursor, absent or null on the last.
+const SavedTranscriptPage = Schema.Struct({
+  ...SavedTranscript.fields,
+  next: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+const MAX_TRANSCRIPT_PAGES = 50;
 export type SavedTranscript = typeof SavedTranscript.Type;
 
-const decodeTranscript = Schema.decodeUnknownOption(SavedTranscript);
+const decodePage = Schema.decodeUnknownOption(SavedTranscriptPage);
 const decodeRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -47,23 +54,33 @@ const transcriptAtom = Atom.family((request: string) =>
     Effect.promise(async (): Promise<SavedTranscript | null> => {
       const decoded = Option.getOrNull(decodeRequest(request));
       if (decoded === null) return null;
-      const outcome = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.executePluginCommand,
-        {
-          environmentId: EnvironmentId.make(decoded.environmentId),
-          input: {
-            pluginId: decoded.pluginId,
-            commandId: "transcript",
-            permission: decoded.permission,
-            input: { threadId: decoded.threadId },
+      const items: Array<SavedTranscript["items"][number]> = [];
+      let cachedAt: number | null | undefined;
+      let cursor: number | null = 0;
+      for (let page = 0; cursor !== null && page < MAX_TRANSCRIPT_PAGES; page++) {
+        const outcome = await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.executePluginCommand,
+          {
+            environmentId: EnvironmentId.make(decoded.environmentId),
+            input: {
+              pluginId: decoded.pluginId,
+              commandId: "transcript",
+              permission: decoded.permission,
+              input: { threadId: decoded.threadId, cursor },
+            },
           },
-        },
-        { label: "managed-environment:transcript", reportFailure: false },
-      );
-      if (outcome._tag !== "Success") return null;
-      const transcript = Option.getOrNull(decodeTranscript(outcome.value));
-      if (transcript !== null) lastTranscripts.set(decoded.threadId, transcript);
+          { label: "managed-environment:transcript", reportFailure: false },
+        );
+        if (outcome._tag !== "Success") return items.length > 0 ? { items, cachedAt } : null;
+        const part = Option.getOrNull(decodePage(outcome.value));
+        if (part === null) return items.length > 0 ? { items, cachedAt } : null;
+        items.push(...part.items);
+        cachedAt = part.cachedAt;
+        cursor = part.next ?? null;
+      }
+      const transcript: SavedTranscript = { items, cachedAt };
+      lastTranscripts.set(decoded.threadId, transcript);
       return transcript;
     }),
   ).pipe(Atom.setIdleTTL("5 minutes")),
