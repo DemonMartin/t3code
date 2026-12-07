@@ -52,6 +52,8 @@ export const PluginAction = Schema.Struct({
   label: Label,
   command: PluginLocalId,
   input: PluginInput,
+  /** Shown in a confirmation before the command runs. */
+  confirm: Schema.optionalKey(Text),
 });
 export type PluginAction = typeof PluginAction.Type;
 export const PluginTone = Schema.Literals(["success", "warning", "danger", "muted"]);
@@ -327,6 +329,8 @@ export const PluginViewDescriptor = Schema.Struct({
     "project-settings",
     "managed-environments",
     "environment-launcher",
+    /** Settings → Archived threads, above the environments' own archived threads. */
+    "archived-threads",
   ]),
   presentation: Schema.optionalKey(Schema.Literals(["popover", "dialog"])),
   requiresRepository: Schema.optionalKey(Schema.Boolean),

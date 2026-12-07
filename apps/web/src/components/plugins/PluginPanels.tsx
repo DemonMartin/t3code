@@ -35,6 +35,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { Textarea } from "../ui/textarea";
 import { Input } from "../ui/input";
 
@@ -504,7 +505,10 @@ function PluginActionButton({
       size="sm"
       variant="outline"
       disabled={!command || !allowed || busy}
-      onClick={() => void run(action)}
+      onClick={async () => {
+        if (action.confirm && (await requestConfirmDialog(action.confirm)) !== true) return;
+        void run(action);
+      }}
     >
       {action.label}
     </Button>

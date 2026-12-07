@@ -23,6 +23,8 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { PluginPanels } from "../plugins/PluginPanels";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -90,6 +92,8 @@ export function ArchivedThreadsPanel() {
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
+  // Plugins with their own archive (sandboxes the controller archived) list it here too.
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const {
@@ -314,6 +318,9 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      {primaryEnvironmentId ? (
+        <PluginPanels environmentId={primaryEnvironmentId} location="archived-threads" />
+      ) : null}
       {archivedGroups.length === 0 ? (
         <SettingsSection
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
