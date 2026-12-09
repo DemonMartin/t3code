@@ -58,6 +58,7 @@ const transcriptAtom = Atom.family((request: string) =>
       let cachedAt: number | null | undefined;
       let cursor: number | null = 0;
       for (let page = 0; cursor !== null && page < MAX_TRANSCRIPT_PAGES; page++) {
+        const at: number = cursor;
         const outcome = await runAtomCommand(
           appAtomRegistry,
           serverEnvironment.executePluginCommand,
@@ -67,7 +68,7 @@ const transcriptAtom = Atom.family((request: string) =>
               pluginId: decoded.pluginId,
               commandId: "transcript",
               permission: decoded.permission,
-              input: { threadId: decoded.threadId, cursor },
+              input: { threadId: decoded.threadId, cursor: at },
             },
           },
           { label: "managed-environment:transcript", reportFailure: false },
