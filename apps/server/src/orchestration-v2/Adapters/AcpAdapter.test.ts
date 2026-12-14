@@ -274,6 +274,9 @@ const setMcpSession = Effect.fn("setMcpSession")(function* (opts: {
   readonly token?: string;
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<string>;
+  readonly additionalServers?: Parameters<
+    McpProviderSessions.McpProviderSessions["Service"]["set"]
+  >[0]["additionalServers"];
   readonly tools?: Parameters<
     McpProviderSessions.McpProviderSessions["Service"]["set"]
   >[0]["tools"];
@@ -288,6 +291,7 @@ const setMcpSession = Effect.fn("setMcpSession")(function* (opts: {
     browserToolsAvailable: opts.browserToolsAvailable ?? true,
     ...(opts.capabilities === undefined ? {} : { capabilities: opts.capabilities }),
     ...(opts.tools === undefined ? {} : { tools: opts.tools }),
+    ...(opts.additionalServers === undefined ? {} : { additionalServers: opts.additionalServers }),
   });
 });
 
@@ -3528,6 +3532,14 @@ describe("AcpAdapter", () => {
         threadId: targetThreadId,
         instanceId,
         token: "Bearer target-thread-token",
+        additionalServers: {
+          "mcp-manager-database": {
+            transport: "stdio",
+            command: "db-server",
+            args: [],
+            environment: { TOKEN: "private-db-token" },
+          },
+        },
       });
       let forkActivation: AcpSessionRuntime.AcpSessionActivationOptions | undefined;
       const acp = yield* openAcpHarness({
@@ -3557,6 +3569,12 @@ describe("AcpAdapter", () => {
       assert.equal(forked.appThreadId, targetThreadId);
       assert.equal(forked.forkedFrom?.providerThreadId, sourceProviderThread.id);
       assert.deepEqual(forkActivation?.mcpServers, [
+        {
+          name: "mcp-manager-database",
+          command: "db-server",
+          args: [],
+          env: [{ name: "TOKEN", value: "private-db-token" }],
+        },
         {
           name: "t3-code",
           command: process.execPath,
