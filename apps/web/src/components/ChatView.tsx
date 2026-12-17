@@ -4607,9 +4607,7 @@ export default function ChatView(props: ChatViewProps) {
                                       .getComposerDraft(composerDraftTarget);
                                     return {
                                       message: draft?.prompt ?? "",
-                                      hasAttachments: draft
-                                        ? composerDraftHasUserContent({ ...draft, prompt: "" })
-                                        : false,
+                                      hasAttachments: composerDraftHasNonPromptContent(draft),
                                       modelSelection: JSON.stringify(
                                         composerRef.current?.getSendContext()
                                           .selectedModelSelection ?? composerSelectedModelSelection,
