@@ -725,6 +725,7 @@ function layerTest(input: {
   readonly toolCallSweepGate?: ToolCallSweepGate;
   readonly pluginRegistryLayer?: Layer.Layer<PluginRegistry.PluginRegistry>;
 }) {
+  const serverSettingsLayer = input.serverSettingsLayer ?? ServerSettings.layerTest();
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
       ? layerFlakyReleaseEventSink(input.flakyReleaseWrites)
@@ -823,6 +824,7 @@ function layerTest(input: {
         IdAllocator.layer,
         layerTestStores,
         ThreadCommandExecutor.layer,
+        serverSettingsLayer,
       ).pipe(Layer.provideMerge(layerRealGit)),
     ),
   );
@@ -855,7 +857,7 @@ function layerTest(input: {
           layerTestStores,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
-          ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          serverSettingsLayer,
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.toolCallSweepGate === undefined

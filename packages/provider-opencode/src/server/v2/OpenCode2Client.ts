@@ -24,7 +24,9 @@ import {
   OpenCode2SilentStreamError,
   ScriptJobs,
   ShellJobs,
+  TranscriptExport,
   type OpenCode2Api,
+  type OpenCode2Transcript,
   type OpenCode2StreamEvent,
   type OpenCode2UnreadableStart,
   type OpenCode2UnreadableTerminal,
@@ -36,6 +38,7 @@ export {
   OpenCode2SilentStreamError,
   type OpenCode2Api,
   type OpenCode2StreamEvent,
+  type OpenCode2Transcript,
   type OpenCode2UnreadableStart,
   type OpenCode2UnreadableTerminal,
 };
@@ -246,6 +249,31 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
                 .post(`${baseUrl}/api/experimental/job/${encodeURIComponent(id)}/cancel`)
                 .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid);
             }),
+            transcript: {
+              read: Effect.fn("OpenCode2Client.transcript.read")(function (sessionID: string) {
+                return authenticated
+                  .get(
+                    `${baseUrl}/api/experimental/session/${encodeURIComponent(sessionID)}/export`,
+                  )
+                  .pipe(
+                    Effect.flatMap(HttpClientResponse.filterStatusOk),
+                    Effect.flatMap(HttpClientResponse.schemaBodyJson(TranscriptExport)),
+                    Effect.map((exported) => exported.data),
+                  );
+              }),
+              write: Effect.fn("OpenCode2Client.transcript.write")(function (
+                transcript: OpenCode2Transcript,
+                directory: string,
+              ) {
+                return authenticated
+                  .execute(
+                    HttpClientRequest.post(`${baseUrl}/api/experimental/session/import`).pipe(
+                      HttpClientRequest.bodyJsonUnsafe({ ...transcript, location: { directory } }),
+                    ),
+                  )
+                  .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid);
+              }),
+            },
             imageJobs: (sessionID: string) =>
               authenticated
                 .get(`${baseUrl}/api/experimental/job`, {

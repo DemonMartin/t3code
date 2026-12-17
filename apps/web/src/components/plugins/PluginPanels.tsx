@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { clientNoticeRoutingConflicted } from "@t3tools/client-runtime/notificationRouting";
+import { managedEnvironmentStatusAtom } from "../../state/managedEnvironmentWake";
 import { pluginCatalogsAtom } from "../../state/plugins";
 import { PluginManagement } from "./PluginManagement";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -34,6 +35,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { Textarea } from "../ui/textarea";
 import { Input } from "../ui/input";
 
@@ -71,8 +73,10 @@ export function PluginPanels({
   const query = serverEnvironment.pluginCatalog({ environmentId, input: {} });
   const result = useAtomValue(query);
   const catalog = Option.getOrNull(AsyncResult.value(result));
+  // A stopped sandbox answers nothing; the thread already says that it is starting.
+  const environmentStopped = useAtomValue(managedEnvironmentStatusAtom(environmentId)) !== null;
   if (!catalog)
-    return result._tag === "Failure" ? (
+    return result._tag === "Failure" && !environmentStopped ? (
       <p role="status">
         <T>Plugins could not be loaded.</T>
       </p>
@@ -501,7 +505,10 @@ function PluginActionButton({
       size="sm"
       variant="outline"
       disabled={!command || !allowed || busy}
-      onClick={() => void run(action)}
+      onClick={async () => {
+        if (action.confirm && (await requestConfirmDialog(action.confirm)) !== true) return;
+        void run(action);
+      }}
     >
       {action.label}
     </Button>

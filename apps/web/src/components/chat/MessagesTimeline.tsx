@@ -36,6 +36,7 @@ import {
   type RunAttemptId,
   type RunId,
   ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
@@ -46,6 +47,7 @@ import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
+const NO_STEP_REWIND_INSTANCES: ReadonlySet<string> = new Set();
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
@@ -76,7 +78,7 @@ import {
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
-import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
+import { type ChatFileAttachment, type ChatMessage, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
   BotIcon,
@@ -137,6 +139,7 @@ import {
   TimelineRowActivityCtx,
   type WorkGroupViewState,
   type TimelineRow,
+  type StepRewindUnavailable,
 } from "./timelineRowContext";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
@@ -326,6 +329,8 @@ interface MessagesTimelineProps {
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
+  /** Opens the composer's model picker, used by the notice a parked recovery leaves. */
+  onSwitchProvider?: () => void;
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
    * opened from here.
@@ -349,6 +354,17 @@ interface MessagesTimelineProps {
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  /** Absent when the agent cannot rewind into a turn; steps then show no rewind or cut action. */
+  onRewindToStep?: (target: {
+    readonly itemId: TurnItemId;
+    readonly runId: RunId;
+    readonly only?: boolean;
+    readonly message?: ChatMessage;
+  }) => void;
+  /** The agents whose turns can be rewound into; another agent's turn shows no step actions. */
+  stepRewindInstanceIds?: ReadonlySet<string>;
+  /** Shows step actions disabled, with the reason, where they cannot run. */
+  stepRewindUnavailable?: StepRewindUnavailable;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
@@ -465,6 +481,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   subagentRequests,
   renderHtmlRender,
   turnItemSource,
+  onSwitchProvider,
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
@@ -472,6 +489,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
   onRevertToTurnCount,
+  onRewindToStep,
+  stepRewindInstanceIds = NO_STEP_REWIND_INSTANCES,
+  stepRewindUnavailable,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
   onRunShellCommand,
@@ -1520,6 +1540,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runs,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
+    onRewindToStep,
+    stepRewindInstanceIds,
+    stepRewindUnavailable,
     onRunShellCommand,
     findActive,
     onImageExpand,
@@ -1535,6 +1558,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     renderHtmlRender,
     turnItemSource,
     workflowOpening,
+    onSwitchProvider: onSwitchProvider ?? undefined,
     onForkFromRun,
     onToggleTurnFold,
     onToggleAttemptFold,

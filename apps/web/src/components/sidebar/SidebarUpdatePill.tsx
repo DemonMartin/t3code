@@ -519,7 +519,9 @@ function SidebarUpdateControl() {
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
   let control: ReactNode = null;
-  if (canRetryUpdateCheck || showUpdateDetails || showCheckIcon) {
+  // The confirmation re-checks every machine, so what there is to update can briefly be nothing
+  // while it is open; it must stay mounted until it closes.
+  if (canRetryUpdateCheck || showUpdateDetails || showCheckIcon || isConfirmingEverything) {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}

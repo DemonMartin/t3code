@@ -75,6 +75,26 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** Present while the refusal-recovery master toggle is on for this provider. */
+  refusal: Schema.optional(
+    Schema.Struct({
+      provider: Schema.Literals(["claude", "opencode"]),
+      mode: Schema.Literals(["amend", "replace", "off"]),
+      /** Absent while the prompt layer or this provider's prompt switch is off. */
+      prompt: Schema.optional(Schema.String),
+      detect: Schema.Boolean,
+      textHeuristics: Schema.Boolean,
+      repair: Schema.Boolean,
+      /** Strip refusal triggers out of the outbound prompt. Runs with every other layer off. */
+      strip: Schema.Boolean,
+      /** Extra trigger patterns from settings, appended to the shared list. */
+      stripPatterns: Schema.optional(Schema.Array(Schema.String)),
+      /** Wrap a multi-bucket task body in the config envelope. */
+      envelope: Schema.Boolean,
+      /** Repairs already tried on this thread; the notice carries the number that just ran. */
+      rung: Schema.Number,
+    }),
+  ),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
@@ -691,6 +711,54 @@ export interface ProviderAdapterThreadSnapshot {
   readonly reasoningMessageIds?: ReadonlyArray<OrchestrationV2ConversationMessage["id"]>;
   readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
   readonly providerPayload?: unknown;
+  /**
+   * After a rollback with a `cut`: the ordinal of the first item the conversation no longer
+   * holds. Absent when that is the item asked for.
+   */
+  readonly cutFromOrdinal?: number;
+  /**
+   * After a cut of one step (`cut.only`): the ordinal of the first item after the step that the
+   * conversation still holds. Absent when the step was the last of its run.
+   */
+  readonly cutToOrdinal?: number;
+  /** After an annotated step (`cut.annotate`): nothing left the conversation, only its content changed. */
+  readonly annotated?: boolean;
+  /** Provider turns whose native refs a rollback with a `cut` moved. */
+  readonly providerTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
+}
+
+/** A turn item's place in its run: enough to find it in the provider's own history. */
+export interface ProviderAdapterTurnItemRef {
+  readonly id: OrchestrationV2TurnItem["id"];
+  readonly ordinal: number;
+  readonly type: OrchestrationV2TurnItem["type"];
+  readonly providerThreadId: OrchestrationV2ProviderThread["id"] | null;
+  readonly providerTurnId: ProviderTurnId | null;
+  readonly nativeItemId: string | null;
+  /** A user message's id; a steer the provider was sent carries it. */
+  readonly messageId?: string;
+}
+
+/**
+ * Cuts a turn short. A model step is one response: its reasoning, text and tool calls. The step
+ * that produced `item` leaves the conversation with everything after it, so the cut can start a
+ * few items before `item`.
+ */
+export interface ProviderAdapterTurnCut {
+  readonly item: ProviderAdapterTurnItemRef;
+  /** The run's items, in timeline order. */
+  readonly items: ReadonlyArray<ProviderAdapterTurnItemRef>;
+  /**
+   * Only the step leaves; later steps and turns stay. Only sent when `threads.canCutStep` is
+   * set. Without it, everything after the step leaves too.
+   */
+  readonly only?: boolean;
+  /**
+   * Keep the step but rewrite it: its reasoning and text become a "this step was refused, resume"
+   * note and its tool results become errors, so the conversation reads as an attempt that failed.
+   * Implies `only`; nothing is removed, so the caller records no truncation.
+   */
+  readonly annotate?: boolean;
 }
 
 export interface ProviderAdapterReadThreadSnapshotInput {
@@ -709,6 +777,8 @@ export type ProviderAdapterRollbackTarget =
       readonly appRunOrdinal: number;
       readonly providerTurn: OrchestrationV2ProviderTurn;
       readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+      /** Also cuts the kept run short. Only sent when `threads.canRollbackWithinTurn` is set. */
+      readonly cut?: ProviderAdapterTurnCut;
     };
 
 export interface ProviderAdapterRollbackThreadInput {

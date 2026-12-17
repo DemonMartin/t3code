@@ -55,6 +55,9 @@ import {
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
+import { startManagedEnvironmentTouch } from "./components/plugins/managedEnvironmentTouch";
+import { startManagedEnvironmentWake } from "./components/plugins/managedEnvironmentWakeService";
+import { startManagedEnvironmentShells } from "./state/managedEnvironmentShells";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -299,6 +302,9 @@ export function startAppServices(): AppRouter {
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
+  startManagedEnvironmentWake(router);
+  startManagedEnvironmentTouch(router);
+  startManagedEnvironmentShells();
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,

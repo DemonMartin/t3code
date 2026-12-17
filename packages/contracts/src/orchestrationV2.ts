@@ -368,6 +368,10 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canCreateEmptyThread: Schema.Boolean,
   canReadThreadSnapshot: Schema.Boolean,
   canRollbackThread: Schema.Boolean,
+  /** Rewinds to a step inside a turn, not only to a turn's start. */
+  canRollbackWithinTurn: Schema.optional(Schema.Boolean),
+  /** Takes one step out of a turn and keeps what came after it. */
+  canCutStep: Schema.optional(Schema.Boolean),
   canForkThread: Schema.Boolean,
   canForkFromTurn: Schema.Boolean,
   // Fork from a completed turn while a later turn in the source is still running.
@@ -513,6 +517,35 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
+/**
+ * Where refusal recovery stands on a thread. The run, class and bucket name the last refusal seen;
+ * `rung` counts the repairs already tried, so a thread past the third parks instead of looping.
+ * A handoff records the provider it pinned to and the one it came from, so the pin can expire.
+ */
+export const OrchestrationV2RefusalRecovery = Schema.Struct({
+  runId: RunId,
+  class: Schema.Literals(["trigger", "classifier", "judgment"]),
+  bucket: Schema.NullOr(Schema.String),
+  category: Schema.NullOr(Schema.String),
+  rung: NonNegativeInt,
+  outcome: Schema.String,
+  handoff: Schema.optional(Schema.NullOr(ModelSelection)),
+  /** The selection to go back to when the pin expires. */
+  previous: Schema.optional(Schema.NullOr(ModelSelection)),
+  pinnedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  parkedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+});
+export type OrchestrationV2RefusalRecovery = typeof OrchestrationV2RefusalRecovery.Type;
+
+/** What a refusal notice tells the worker; `message` carries the sentence people read. */
+export const OrchestrationV2RefusalNotice = Schema.Struct({
+  class: Schema.Literals(["trigger", "classifier", "judgment"]),
+  bucket: Schema.NullOr(Schema.String),
+  signal: Schema.Literals(["structured", "text"]),
+  rung: NonNegativeInt,
+});
+export type OrchestrationV2RefusalNotice = typeof OrchestrationV2RefusalNotice.Type;
+
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
@@ -643,6 +676,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  refusalRecovery: Schema.optional(Schema.NullOr(OrchestrationV2RefusalRecovery)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -934,6 +968,18 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+/**
+ * Items of a run that left the conversation at `at`: those from `fromOrdinal` on, after a rewind
+ * into the run. With `toOrdinal`, one step was cut out instead: its items stop before that
+ * ordinal, and a message the user sent meanwhile is not one of them.
+ */
+export const OrchestrationV2RunTruncation = Schema.Struct({
+  fromOrdinal: NonNegativeInt,
+  toOrdinal: Schema.optional(NonNegativeInt),
+  at: IsoDateTime,
+});
+export type OrchestrationV2RunTruncation = typeof OrchestrationV2RunTruncation.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -980,8 +1026,31 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /** Written by a rewind into the run. A lifecycle write carries the run without them. */
+  truncations: Schema.optional(Schema.Array(OrchestrationV2RunTruncation)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
+
+/**
+ * Whether a rewind into `run`, or a step cut out of it, took `item` out of the conversation. A
+ * fork shows the history it was made from, so it passes when it was created: later cuts leave
+ * it alone.
+ */
+export function isOrchestrationV2RunItemTruncated(
+  run: Pick<OrchestrationV2Run, "truncations">,
+  item: { readonly ordinal: number; readonly type?: string },
+  before?: DateTime.Utc,
+): boolean {
+  if (run.truncations === undefined) return false;
+  const limit = before === undefined ? undefined : DateTime.toEpochMillis(before);
+  return run.truncations.some(
+    (cut) =>
+      item.ordinal >= cut.fromOrdinal &&
+      (cut.toOrdinal === undefined ||
+        (item.ordinal < cut.toOrdinal && item.type !== "user_message")) &&
+      (limit === undefined || Date.parse(cut.at) < limit),
+  );
+}
 
 export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   runId: RunId,
@@ -1493,6 +1562,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
+  /** On the wire, in place of `history` and `delivery`: the items the target was handed. */
+  deliveredItemIds: Schema.optional(Schema.Array(TurnItemId)),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   createdAt: Schema.DateTimeUtc,
@@ -2327,6 +2398,12 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      /** Set on a notice that reports a provider refusal; the recovery worker consumes it. */
+      refusal: Schema.optional(OrchestrationV2RefusalNotice),
+      /** Set on the notice that ends recovery, so the timeline offers a way on. */
+      refusalParked: Schema.optional(Schema.Boolean),
+      /** Set on a note that a setting of the thread's environment changed; shown like a model change. */
+      about: Schema.optional(Schema.Literal("environment")),
     }),
     Schema.Struct({
       ...base,
@@ -2772,6 +2849,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  refusalRecovery: Schema.optional(Schema.NullOr(OrchestrationV2RefusalRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2875,6 +2953,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
+  refusalRecovery: OrchestrationV2ThreadShell.fields.refusalRecovery,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
@@ -3725,6 +3804,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
+    /** Replaces the stored refusal-recovery state; null clears it. */
+    refusalRecovery: Schema.optional(Schema.NullOr(OrchestrationV2RefusalRecovery)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),
@@ -4003,9 +4084,28 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: RuntimeRequestId,
   }),
+  // Notes in a thread that a setting of its environment changed, such as its size. Starts nothing.
+  Schema.Struct({
+    type: Schema.Literal("thread.environment-notice.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    /** Refusal recovery gave up here; the timeline offers to switch provider. */
+    refusalParked: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
+    /**
+     * Also cuts the checkpoint's own run: the model step that produced this item, and all after
+     * it, leave the conversation. Files stay as they are, so `restoreFiles` must be false.
+     */
+    fromItemId: Schema.optional(TurnItemId),
+    /**
+     * With `fromItemId`: only that step leaves the conversation. Later steps and turns stay,
+     * so nothing is rolled back.
+     */
+    keepLater: Schema.optional(Schema.Boolean),
     commandId: CommandId,
     threadId: ThreadId,
     scopeId: CheckpointScopeId,

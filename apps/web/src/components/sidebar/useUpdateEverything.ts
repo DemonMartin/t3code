@@ -14,6 +14,7 @@ import { npmReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { managedEnvironmentOwnersAtom } from "~/state/plugins";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
@@ -71,7 +72,11 @@ export function useUpdateEverything(
   channelSwitch?: ChannelSwitchRelease,
   lookUpNewest = false,
 ) {
-  const { environments } = useEnvironments();
+  const managedOwners = useAtomValue(managedEnvironmentOwnersAtom);
+  // A plugin-managed environment is rebuilt from its image, never updated in place.
+  const environments = useEnvironments().environments.filter(
+    (environment) => !managedOwners.has(environment.environmentId),
+  );
   const resolve = useMessages();
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));

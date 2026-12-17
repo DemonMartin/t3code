@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 
 import {
+  boundedHistoricalMessage,
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffByteCap,
@@ -652,8 +653,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-          const message = historicalMessage(limitCommandOutput(withContextSources(item)));
-          if (message === null) return [];
+          const unbounded = historicalMessage(limitCommandOutput(withContextSources(item)));
+          if (unbounded === null) return [];
+          const message = boundedHistoricalMessage(unbounded);
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
           const usageLimitResume =

@@ -37,6 +37,11 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import { StepRewindConfirmHost, useStepRewind } from "./chat/useStepRewind";
+import {
+  agentContextHiddenItemIds,
+  agentContextOmitsTurns,
+} from "@t3tools/client-runtime/state/agent-context";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -102,8 +107,9 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
-  type MessageId,
+  MessageId,
   type ModelSelection,
+  type PluginInput,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
@@ -253,7 +259,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/key
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -463,6 +469,29 @@ import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
+import {
+  endPluginLaunch,
+  returnLaunchAttachments,
+  takeLaunchAttachments,
+  usePluginAutoLauncher,
+  useUnavailableAutoLauncher,
+  usePluginAutoLaunchSend,
+  usePluginLaunch,
+} from "./chat/usePluginAutoLaunch";
+import { launcherDraftContent, type LauncherAttachment } from "./chat/pluginAutoLaunch.logic";
+import { PluginLaunchSteps } from "./plugins/PluginLaunchSteps";
+import { usePluginLaunchOptions } from "./chat/usePluginLaunchOptions";
+import { pluginLaunchContextWithOptions } from "@t3tools/client-runtime/plugins";
+import {
+  managedEnvironmentDidNotStart,
+  managedEnvironmentStatusAtom,
+  wakeManagedEnvironment,
+} from "../state/managedEnvironmentWake";
+import { showSavedTranscript, useManagedTranscript } from "../state/managedTranscript";
+import { ManagedTranscriptView } from "./chat/ManagedTranscriptView";
+import type { StepRewindUnavailable } from "./chat/timelineRowContext";
+import { managedEnvironmentOwnersAtom } from "../state/plugins";
+import { formatProviderDriverKindLabel } from "../providerModels";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -860,6 +889,9 @@ export default function ChatView(props: ChatViewProps) {
     return inserted;
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
+  const switchProviderStable = useStableCallback(() => {
+    composerRef.current?.openModelPicker();
+  });
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -894,6 +926,12 @@ export default function ChatView(props: ChatViewProps) {
     );
   // Draft ids survive promotion and expire on navigation, keeping the pending resend scoped correctly.
   const [workLocallyResendDraftId, setWorkLocallyResendDraftId] = useState<DraftId | null>(null);
+  // A message sent to a stopped sandbox goes out once the sandbox is back. Leaving the thread
+  // keeps the text in the composer and drops the pending send.
+  const [sendWhenStartedThreadKey, setSendWhenStartedThreadKey] = useState<string | null>(null);
+  if (sendWhenStartedThreadKey !== null && sendWhenStartedThreadKey !== routeThreadKey) {
+    setSendWhenStartedThreadKey(null);
+  }
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
@@ -1537,6 +1575,20 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
+  const managedTranscript = useManagedTranscript(
+    serverThread === null ? null : routeThreadRef,
+    serverThread?.updatedAt ?? null,
+  );
+  const localDetailUpdatedAt = useThreadUpdatedAt(
+    managedTranscript === null ? null : routeThreadDetailRef,
+  );
+  const managedEnvironmentStatus = useAtomValue(managedEnvironmentStatusAtom(environmentId));
+  const managedEnvironmentOwners = useAtomValue(managedEnvironmentOwnersAtom);
+  const showManagedTranscript = showSavedTranscript({
+    transcript: managedTranscript,
+    live: !activeEnvironmentUnavailable && threadSyncPhase === null,
+    localUpdatedAt: serverProjection === null ? null : localDetailUpdatedAt,
+  });
   const activeProjectIsScratch =
     activeProject !== null &&
     isScratchProject(
@@ -1639,6 +1691,16 @@ export default function ChatView(props: ChatViewProps) {
   // messages, so it would otherwise be offered a machine picker that does nothing.
   const canChangeEnvironment =
     hasMultipleEnvironments && !envLocked && draftId !== null && !draftThread?.promotedTo;
+  const pluginAutoLaunchEnvironmentId = activeThread?.environmentId ?? environmentId;
+  const pluginAutoLaunch = usePluginAutoLauncher({
+    environmentId: pluginAutoLaunchEnvironmentId,
+    threadId,
+    unsentDraft: isLocalDraftThread && !envLocked && !draftThread?.promotedTo,
+  });
+  const unavailableAutoLauncher = useUnavailableAutoLauncher({
+    environmentId: pluginAutoLaunchEnvironmentId,
+    unsentDraft: isLocalDraftThread && !envLocked && !draftThread?.promotedTo,
+  });
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -1721,6 +1783,42 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
+  // Each turn is rewound by the agent that ran it, which can be another than the current one.
+  const stepRewindInstanceIds = new Set(
+    canOperateThread
+      ? providerStatuses.flatMap((status) =>
+          status.supportsStepRollback === true && status.supportsConversationRollback !== false
+            ? [status.instanceId]
+            : [],
+        )
+      : [],
+  );
+  // Step actions show disabled with their reason rather than vanish: offline on a managed
+  // environment (a click starts it), or for an agent that cannot rewind into a turn.
+  const stepRewindUnavailable: StepRewindUnavailable | undefined =
+    activeEnvironmentUnavailable && activeThread
+      ? managedEnvironmentOwners.has(activeThread.environmentId)
+        ? {
+            offline: {
+              start:
+                managedEnvironmentStatus === "stopped"
+                  ? () => void wakeManagedEnvironment(activeThread.environmentId, "explicit")
+                  : null,
+            },
+            agentNames: new Map(),
+          }
+        : undefined
+      : canOperateThread
+        ? {
+            offline: null,
+            agentNames: new Map(
+              providerStatuses.map((status) => [
+                status.instanceId,
+                status.displayName ?? formatProviderDriverKindLabel(status.driver),
+              ]),
+            ),
+          }
+        : undefined;
   const phase = derivePhase(activeRuntime);
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
@@ -1957,6 +2055,20 @@ export default function ChatView(props: ChatViewProps) {
           plans: serverProjection.plans,
         }),
   };
+  // The agent's view: only the rows the thread's current agent has in its context.
+  const [agentViewThreadKey, setAgentViewThreadKey] = useState<string | null>(null);
+  const outsideAgentContext =
+    serverProjection === null
+      ? null
+      : agentContextHiddenItemIds(serverProjection, serverVisibleTurnItems);
+  // Older rows load on scroll, so the thread's turns decide whether the views can differ.
+  const agentViewOffered =
+    outsideAgentContext !== null &&
+    serverProjection !== null &&
+    (outsideAgentContext.size > 0 || agentContextOmitsTurns(serverProjection));
+  const agentViewActive = agentViewOffered && agentViewThreadKey === activeThreadKey;
+  const toggleAgentView = () =>
+    setAgentViewThreadKey((current) => (current === activeThreadKey ? null : activeThreadKey));
   const needsChatViewWorkEntries =
     timelineAnchorMessageId !== null || anchoredTimelineMessages.length > 0;
   // ThreadTimeline derives the full work log. ChatView only needs work rows for scroll
@@ -1972,7 +2084,25 @@ export default function ChatView(props: ChatViewProps) {
     ...timelineEntriesInput,
     visibleTurnItems: serverTimelineRows,
   });
-  const draftTimelineEntries = optimisticUserMessages.map(
+  // A first send a plugin took reads as sent: the launch's steps follow it in the footer.
+  const pluginLaunch = usePluginLaunch(threadId);
+  const pluginLaunchMessage: ChatMessage | null =
+    pluginLaunch === null
+      ? null
+      : {
+          id: MessageId.make(`plugin-launch:${pluginLaunch.context.requestId}`),
+          role: "user",
+          text: pluginLaunch.context.message,
+          runId: null,
+          createdAt: pluginLaunch.startedAt,
+          updatedAt: pluginLaunch.startedAt,
+          streaming: false,
+        };
+  const draftTimelineEntries = (
+    pluginLaunchMessage === null
+      ? optimisticUserMessages
+      : [...optimisticUserMessages, pluginLaunchMessage]
+  ).map(
     (message) =>
       ({
         id: message.id,
@@ -2766,6 +2896,18 @@ export default function ChatView(props: ChatViewProps) {
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
       : (activeThread?.branch ?? null);
+  const pluginLaunchOptions = usePluginLaunchOptions({
+    threadId,
+    environmentId: pluginAutoLaunchEnvironmentId,
+    launcher: pluginAutoLaunch?.active && pluginLaunch === null ? pluginAutoLaunch.launcher : null,
+    context: activeProject
+      ? {
+          projectDirectory: activeProject.workspaceRoot,
+          projectTitle: activeProject.title,
+          ...(activeThreadBranch ? { branch: activeThreadBranch } : {}),
+        }
+      : null,
+  });
   const startFromOrigin = isLocalDraftThread
     ? (draftThread?.startFromOrigin ?? false)
     : canOverrideServerThreadEnvMode
@@ -3386,7 +3528,9 @@ export default function ChatView(props: ChatViewProps) {
           (env) => env.environmentId === currentId,
         );
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        if (next) onEnvironmentChangeStable(next.environmentId);
+        if (!next) return;
+        pluginAutoLaunch?.setActive(false);
+        onEnvironmentChangeStable(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
@@ -3532,6 +3676,23 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const { onConfirmStepRewindStable, onRewindToStepStable } = useStepRewind({
+    environmentId,
+    routeThreadRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    serverProjection,
+    activeThread,
+    phase,
+    isSendBusy,
+    isRevertingCheckpoint,
+    activeEnvironmentUnavailable,
+    activeEnvironmentUnavailableLabel,
+    composerRef,
+    promptRef,
+    composerDraftTarget,
+    setThreadError,
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -3673,7 +3834,136 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  const pluginLaunchContext = () => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    return {
+      message: draft?.prompt ?? "",
+      hasAttachments:
+        composerDraftHasNonPromptContent(draft) ||
+        countPreparingComposerImages(composerDraftTargetKey) > 0,
+      modelSelection: JSON.stringify(
+        composerRef.current?.getSendContext().selectedModelSelection ??
+          composerSelectedModelSelection,
+      ),
+      runtimeMode,
+    };
+  };
+  const onPluginLaunchAccepted = (
+    input: PluginInput,
+    attachments: ReadonlyArray<LauncherAttachment> = [],
+  ) => {
+    const store = useComposerDraftStore.getState();
+    // First: the message went without the marks that name its attachments in the draft.
+    takeLaunchAttachments(composerDraftTarget, attachments);
+    if (store.getComposerDraft(composerDraftTarget)?.prompt === input.message)
+      store.setPrompt(composerDraftTarget, "");
+  };
+  const onPluginLaunchWithdrawn = () => {
+    if (pluginLaunch === null) return;
+    endPluginLaunch(threadId, pluginLaunch.context.requestId);
+    // Nothing started, so the message goes back above whatever was typed since.
+    const store = useComposerDraftStore.getState();
+    const typed = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    const { message } = pluginLaunch.context;
+    store.setPrompt(composerDraftTarget, typed.trim() === "" ? message : `${message}\n\n${typed}`);
+    returnLaunchAttachments(composerDraftTarget, pluginLaunch.attachments);
+  };
+  const onPluginLaunchWithdrawnStable = useStableCallback(onPluginLaunchWithdrawn);
+  const claimPluginAutoLaunch = usePluginAutoLaunchSend(sendInFlightRef);
+  const onSendLatest = useStableCallback(onSend);
+  const onComposerSend = (...args: Parameters<typeof onSend>) => {
+    if (
+      activeEnvironmentUnavailable &&
+      activeThread &&
+      routeKind === "server" &&
+      args[3] === undefined &&
+      args[4] === undefined
+    ) {
+      const { environmentId: stoppedEnvironmentId } = activeThread;
+      const wake = wakeManagedEnvironment(stoppedEnvironmentId, "send");
+      if (wake !== null) {
+        args[0]?.preventDefault();
+        setSendWhenStartedThreadKey(routeThreadKey);
+        void wake.then((started) => {
+          if (started) return;
+          setSendWhenStartedThreadKey((key) => (key === routeThreadKey ? null : key));
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: messages(msg("Not connected: message not sent")),
+              description: managedEnvironmentDidNotStart(stoppedEnvironmentId),
+            }),
+          );
+        });
+        return;
+      }
+    }
+    if (pluginLaunch !== null) {
+      // One draft starts one thread: its launch is still under way.
+      args[0]?.preventDefault();
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: messages(msg("Still sending your previous message.")),
+          description: messages(msg("Send again once it goes through or fails.")),
+        }),
+      );
+      return;
+    }
+    if (pluginAutoLaunch === null && unavailableAutoLauncher !== null) {
+      // New chats here start through a launcher (a sandbox); without it this one would quietly
+      // start on the machine itself, so it is held back instead.
+      args[0]?.preventDefault();
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: messages(msg("Message not sent")),
+          description: unavailableAutoLauncher.loading
+            ? messages(
+                msg`${{ title: unavailableAutoLauncher.title }} is still loading. Send again in a moment.`,
+              )
+            : messages(
+                msg`${{ title: unavailableAutoLauncher.title }} is not running, so this chat would start outside it. Restart it in Settings → Plugins (Retry plugin), then send again.`,
+              ),
+        }),
+      );
+      return;
+    }
+    // A direct annotation or a detached dictation carries content the draft does not hold.
+    const launchContent = launcherDraftContent(
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+    );
+    const claim =
+      pluginAutoLaunch?.active && args[3] === undefined && args[4] === undefined && activeProject
+        ? claimPluginAutoLaunch({
+            threadId,
+            environmentId: pluginAutoLaunchEnvironmentId,
+            launcher: pluginAutoLaunch.launcher,
+            attachments: launchContent.attachments,
+            context: pluginLaunchContextWithOptions(
+              {
+                ...pluginLaunchContext(),
+                // Images and files go along; an image still being prepared cannot yet.
+                hasAttachments:
+                  launchContent.other || countPreparingComposerImages(composerDraftTargetKey) > 0,
+                projectDirectory: activeProject.workspaceRoot,
+                projectTitle: activeProject.title,
+                // Also the base of a new worktree, which this machine's checkout does not show.
+                ...(activeThreadBranch ? { branch: activeThreadBranch } : {}),
+              },
+              pluginLaunchOptions?.options ?? [],
+              pluginLaunchOptions?.picked ?? {},
+            ),
+            multipleModels: multipleModelSelections !== null,
+            isCurrent: () => currentRouteThreadKeyRef.current === routeThreadKey,
+            onClaimed: onPluginLaunchAccepted,
+          })
+        : null;
+    if (claim === null) return onSend(...args);
+    args[0]?.preventDefault();
+    return claim.then((claimed) => (claimed ? undefined : onSendLatest(...args)));
+  };
+  const onComposerSendStable = useStableCallback(onComposerSend);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3894,6 +4184,7 @@ export default function ChatView(props: ChatViewProps) {
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
+    pluginLaunch === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
@@ -3903,6 +4194,15 @@ export default function ChatView(props: ChatViewProps) {
     ) : (
       <>
         {pendingHandoff}
+        {pluginLaunch === null ? null : (
+          <div className="chat-content-lane pb-2">
+            <PluginLaunchSteps
+              key={pluginLaunch.context.requestId}
+              launch={pluginLaunch}
+              onWithdrawn={onPluginLaunchWithdrawnStable}
+            />
+          </div>
+        )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
@@ -3923,6 +4223,26 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </>
     );
+
+  const sendAfterSandboxStarted = () => {
+    setSendWhenStartedThreadKey(null);
+    void onComposerSendStable();
+  };
+  const sendAfterSandboxStartedStable = useStableCallback(sendAfterSandboxStarted);
+  const sendWhenStartedReady =
+    sendWhenStartedThreadKey === routeThreadKey &&
+    isServerThread &&
+    !isSendBusy &&
+    !isRevertingCheckpoint &&
+    !threadDetailLoading &&
+    clientSettingsHydrated &&
+    !activeEnvironmentUnavailable &&
+    !activePendingUserInput &&
+    !feedbackUploading;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the message that waited for its stopped sandbox once the thread is connected and loaded
+  useEffect(() => {
+    if (sendWhenStartedReady && !sendInFlightRef.current) sendAfterSandboxStartedStable();
+  }, [sendAfterSandboxStartedStable, sendInFlightRef, sendWhenStartedReady]);
 
   const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
   const consumePendingFileDrop = useSidebarPendingFileDropStore(
@@ -4156,6 +4476,15 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              {...(agentViewOffered
+                ? {
+                    contextView: {
+                      active: agentViewActive,
+                      hiddenCount: outsideAgentContext.size,
+                      onToggle: toggleAgentView,
+                    },
+                  }
+                : {})}
             />
           </header>
         )}
@@ -4216,6 +4545,17 @@ export default function ChatView(props: ChatViewProps) {
                   onRespondToApproval={onRespondToApprovalStable}
                   canOperateThread={canOperateThread}
                   threadDetailRef={routeThreadDetailRef}
+                  hiddenItemIds={agentViewActive ? outsideAgentContext : null}
+                  savedCopy={
+                    showManagedTranscript && managedTranscript !== null ? (
+                      <ManagedTranscriptView
+                        transcript={managedTranscript}
+                        starting={managedEnvironmentStatus === "starting"}
+                        bottomInset={composerReservedHeight}
+                      />
+                    ) : null
+                  }
+                  onSwitchProvider={switchProviderStable}
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
@@ -4300,6 +4640,10 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  {...(stepRewindInstanceIds.size > 0
+                    ? { onRewindToStep: onRewindToStepStable, stepRewindInstanceIds }
+                    : {})}
+                  {...(stepRewindUnavailable === undefined ? {} : { stepRewindUnavailable })}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
@@ -4501,7 +4845,13 @@ export default function ChatView(props: ChatViewProps) {
                                     ? openUsageLimits
                                     : undefined
                                 }
-                                environmentUnavailable={activeEnvironmentUnavailableState}
+                                environmentUnavailable={
+                                  // A stopped or starting sandbox is not a dead end: sending
+                                  // starts it and the message goes out once it is connected.
+                                  managedEnvironmentStatus !== null
+                                    ? null
+                                    : activeEnvironmentUnavailableState
+                                }
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
@@ -4601,28 +4951,9 @@ export default function ChatView(props: ChatViewProps) {
                             {showComposerContextStrip && (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
-                                  pluginLaunchContext={() => {
-                                    const draft = useComposerDraftStore
-                                      .getState()
-                                      .getComposerDraft(composerDraftTarget);
-                                    return {
-                                      message: draft?.prompt ?? "",
-                                      hasAttachments: composerDraftHasNonPromptContent(draft),
-                                      modelSelection: JSON.stringify(
-                                        composerRef.current?.getSendContext()
-                                          .selectedModelSelection ?? composerSelectedModelSelection,
-                                      ),
-                                      runtimeMode,
-                                    };
-                                  }}
-                                  onPluginLaunchAccepted={(input) => {
-                                    const store = useComposerDraftStore.getState();
-                                    if (
-                                      store.getComposerDraft(composerDraftTarget)?.prompt ===
-                                      input.message
-                                    )
-                                      store.setPrompt(composerDraftTarget, "");
-                                  }}
+                                  pluginLaunchContext={pluginLaunchContext}
+                                  onPluginLaunchAccepted={onPluginLaunchAccepted}
+                                  launchOptions={pluginLaunchOptions ?? undefined}
                                   forceNewWorktree={multipleModelSelections !== null}
                                   ref={branchToolbarRef}
                                   environmentId={activeThread.environmentId}
@@ -4759,6 +5090,7 @@ export default function ChatView(props: ChatViewProps) {
                   hasRepository={liveIsGitRepo === true}
                   envLocked={envLocked}
                   availableEnvironments={logicalProjectEnvironments}
+                  launchOptions={pluginLaunchOptions ?? undefined}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&
@@ -4920,6 +5252,7 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
+      <StepRewindConfirmHost threadKey={routeThreadKey} onConfirm={onConfirmStepRewindStable} />
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread || poppedOut ? null : (
         <ThreadHandoffFollower shell={activeThreadShell} />

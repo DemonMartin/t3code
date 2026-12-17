@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import type { ScopedThreadRef, TurnItemId } from "@t3tools/contracts";
+import { type ComponentProps, type ReactNode, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -24,6 +24,8 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  hiddenItemIds,
+  savedCopy,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -34,8 +36,16 @@ export function ThreadTimeline({
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
+  /** Rows left out: the agent's view shows only what the agent has in its context. */
+  hiddenItemIds?: ReadonlySet<TurnItemId> | null;
+  /** Shown instead while the thread's environment is not live and its plugin's copy is newer. */
+  savedCopy?: ReactNode;
 }) {
-  const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const allTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const visibleTurnItems =
+    hiddenItemIds == null || hiddenItemIds.size === 0
+      ? allTurnItems
+      : allTurnItems.filter((row) => !hiddenItemIds.has(row.item.id));
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
@@ -59,6 +69,7 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
+  if (savedCopy) return savedCopy;
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );

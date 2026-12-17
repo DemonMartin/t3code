@@ -1,7 +1,12 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  selectNewDraftProject,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -27,6 +32,8 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
+import { managedEnvironmentOwnersAtom } from "../state/plugins";
+import { useClientSettings } from "../hooks/useSettings";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
@@ -68,6 +75,8 @@ function IndexDraftLanding() {
     (starting || phase === "connected") &&
     expectsPrimaryEnvironment();
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+  const managedOwners = useAtomValue(managedEnvironmentOwnersAtom);
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
 
   const recentProjects = sortScopedProjectsForSidebar(
     projects.filter((project) => project.archivedAt == null),
@@ -76,13 +85,20 @@ function IndexDraftLanding() {
   );
   // Keep the primary's cached projects usable while it connects. If every
   // machine is offline, preserve the existing recency order.
-  const availableProject = recentProjects.find(
-    (project) =>
-      connected.includes(project.environmentId) ||
-      (starting && project.environmentId === primary?.environmentId),
-  );
+  const isAvailable = (project: (typeof recentProjects)[number]) =>
+    connected.includes(project.environmentId) ||
+    (starting && project.environmentId === primary?.environmentId);
+  const availableFirst = [
+    ...recentProjects.filter(isAvailable),
+    ...recentProjects.filter((project) => !isAvailable(project)),
+  ];
+  // A sandbox's project stands for its owner's, which can load after it. Once every environment
+  // has answered and no owner has the project, the sandbox's own is all there is.
   const mostRecentProject =
-    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+    waitingForPrimary && !timedOut
+      ? null
+      : (selectNewDraftProject(availableFirst, managedOwners, groupingSettings) ??
+        (bootstrapped || timedOut || primaryHasSnapshot ? (availableFirst[0] ?? null) : null));
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index

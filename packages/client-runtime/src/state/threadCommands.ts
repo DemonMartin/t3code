@@ -44,6 +44,7 @@ import {
   respondToThreadApproval,
   respondToThreadUserInput,
   dismissThreadUserInput,
+  recordThreadEnvironmentNotice,
   revertThreadCheckpoint,
   setThreadInteractionMode,
   setThreadRuntimeMode,
@@ -283,6 +284,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),
+    recordEnvironmentNotice: threadCommand(
+      "record-environment-notice",
+      recordThreadEnvironmentNotice,
+    ),
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),

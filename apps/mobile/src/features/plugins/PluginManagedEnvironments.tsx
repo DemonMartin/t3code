@@ -3,21 +3,23 @@ import { createManagedPluginConnections } from "@t3tools/client-runtime/state/pl
 import { useEffect, useRef } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { connectPairingUrl } from "../../connection/onboarding";
-import { managedPluginEnvironmentsAtom } from "../../state/plugins";
+import { managedPluginEnvironmentsAtom, managedPluginViewsLoadedAtom } from "../../state/plugins";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function PluginManagedEnvironments() {
   const resources = useAtomValue(managedPluginEnvironmentsAtom);
+  const loadedOwners = useAtomValue(managedPluginViewsLoadedAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const execute = useAtomCommand(serverEnvironment.executePluginCommand, { reportFailure: false });
   const connect = useAtomCommand(connectPairingUrl, { reportFailure: false });
   const remove = useAtomCommand(environmentCatalog.removePluginManaged, { reportFailure: false });
-  const ports = useRef({ execute, connect, remove });
+  const setRunning = useAtomCommand(environmentCatalog.setManagedRunning, { reportFailure: false });
+  const ports = useRef({ execute, connect, remove, setRunning });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the long-lived discovery worker connected to current runtime command handlers.
   useEffect(() => {
-    ports.current = { execute, connect, remove };
-  }, [execute, connect, remove]);
+    ports.current = { execute, connect, remove, setRunning };
+  }, [execute, connect, remove, setRunning]);
   const actor = useRef<ReturnType<typeof createManagedPluginConnections> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns automatic registrations in the external connection catalog for this client lifetime.
   useEffect(() => {
@@ -35,6 +37,8 @@ export function PluginManagedEnvironments() {
         const result = await ports.current.remove(input);
         if (result._tag !== "Success") throw new Error("Removal failed");
       },
+      setRunning: (environmentId, running) =>
+        void ports.current.setRunning({ environmentId, running }),
       allowLoopback: () => false,
     });
     return () => {
@@ -44,7 +48,7 @@ export function PluginManagedEnvironments() {
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reconciles controller advertisements with persisted local connections after either source changes.
   useEffect(() => {
-    if (catalog.isReady) void actor.current?.reconcile(resources, catalog.entries);
-  }, [resources, catalog]);
+    if (catalog.isReady) void actor.current?.reconcile(resources, catalog.entries, loadedOwners);
+  }, [resources, catalog, loadedOwners]);
   return null;
 }

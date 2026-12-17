@@ -638,11 +638,18 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...projected } = handoff;
+  const { history, delivery, ...projected } = handoff;
   // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  // Ids only: clients show which rows the target agent was handed, not their text again.
+  // The windowed read drops history and delivery ids in SQL and leaves deliveredItemIds instead.
+  const deliveredItemIds =
+    handoff.deliveredItemIds ??
+    (delivery !== undefined && delivery.itemIds.length > 0 ? delivery.itemIds : undefined) ??
+    history?.messages.map((message) => message.itemId);
   return {
     ...projected,
     summaryText: "",
+    ...(deliveredItemIds === undefined ? {} : { deliveredItemIds }),
     ...(delivery === undefined
       ? {}
       : {

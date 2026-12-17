@@ -109,6 +109,8 @@ export const OpenCode2ProviderCapabilities = {
     canCreateEmptyThread: true,
     canReadThreadSnapshot: true,
     canRollbackThread: true,
+    canRollbackWithinTurn: true,
+    canCutStep: true,
     canForkThread: true,
     canForkFromTurn: true,
     canForkFromSubagentThread: false,

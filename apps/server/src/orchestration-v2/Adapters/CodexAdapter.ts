@@ -822,6 +822,13 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
 
+/**
+ * `1` where Codex cannot start its own sandbox, such as inside a container. Every command
+ * fails there under `readOnly` and `workspaceWrite`, so those turns tell Codex that an outer
+ * sandbox already contains it.
+ */
+const CODEX_EXTERNAL_SANDBOX_ENV = "T3CODE_CODEX_EXTERNAL_SANDBOX";
+
 function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
@@ -880,10 +887,19 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
     runtimePolicy.approvalPolicy === undefined
       ? runtimeModeDefaults.approvalPolicy
       : yield* decodeTurnApprovalPolicy(runtimePolicy.approvalPolicy);
-  const baseSandboxPolicy =
+  const requestedSandboxPolicy =
     runtimePolicy.sandboxPolicy === undefined
       ? runtimeModeDefaults.sandboxPolicy
       : yield* decodeTurnSandboxPolicy(runtimePolicy.sandboxPolicy);
+  // Inside a container that is itself the sandbox, Codex's own sandbox cannot start: the
+  // restricted modes run under an external sandbox instead.
+  const externalSandbox = (yield* HostProcess.Environment)[CODEX_EXTERNAL_SANDBOX_ENV] === "1";
+  const baseSandboxPolicy =
+    externalSandbox &&
+    (requestedSandboxPolicy?.type === "readOnly" ||
+      requestedSandboxPolicy?.type === "workspaceWrite")
+      ? ({ type: "externalSandbox", networkAccess: "enabled" } as const)
+      : requestedSandboxPolicy;
   const extraRoots = runtimePolicy.workspace?.extraRoots ?? [];
   const sandboxPolicy =
     baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0

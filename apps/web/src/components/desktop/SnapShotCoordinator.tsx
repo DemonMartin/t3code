@@ -22,9 +22,11 @@ import {
   readLastUsedProjectKey,
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
+import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
+import { managedEnvironmentOwnersAtom } from "../../state/plugins";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
@@ -566,13 +568,25 @@ function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
       : null;
     return draft ? scopedProjectKey(draft) : null;
   });
+  const draftEnvironmentId = useComposerDraftStore((store) => {
+    const draft = route
+      ? store.getDraftThread(route.kind === "server" ? route.threadRef : route.draftId)
+      : null;
+    return draft?.environmentId;
+  });
+  const managedOwners = useAtomValue(managedEnvironmentOwnersAtom);
+  const environmentId =
+    routeThreadRef && workspace ? routeThreadRef.environmentId : draftEnvironmentId;
+  // A sandbox's project is never where the next thread starts, so it is not worth remembering.
   const projectKey =
-    routeThreadRef && workspace
-      ? scopedProjectKey({
-          environmentId: routeThreadRef.environmentId,
-          projectId: workspace.projectId,
-        })
-      : draftProjectKey;
+    environmentId !== undefined && managedOwners.has(environmentId)
+      ? null
+      : routeThreadRef && workspace
+        ? scopedProjectKey({
+            environmentId: routeThreadRef.environmentId,
+            projectId: workspace.projectId,
+          })
+        : draftProjectKey;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
     if (projectKey && projectKey !== readLastUsedProjectKey()) {

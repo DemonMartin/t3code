@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -60,6 +61,7 @@ const layer = (() => {
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         ProviderInstanceRegistry.layerEmpty,
+        ServerSettings.ServerSettingsService.layerTest(),
       ).pipe(Layer.provideMerge(git)),
     ),
   );

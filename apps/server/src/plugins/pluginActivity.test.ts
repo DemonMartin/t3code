@@ -48,3 +48,18 @@ it("reports committed activity without treating a finished thread as closed", ()
     summarizePluginActivity([{ ...idle, archivedAt: DateTime.makeUnsafe(1234) }]).threads,
   ).toEqual([{ threadId: "thread", subagent: false }]);
 });
+
+it("reports the top-level threads and their projects as JSON", async () => {
+  const { activityShell } = await import("./pluginActivityShell.ts");
+  expect(
+    activityShell({ schemaVersion: 1, snapshotSequence: 3, threads: [], projects: [] }),
+  ).toEqual({
+    shell: {
+      schemaVersion: 1,
+      snapshotSequence: 3,
+      threads: [],
+      archivedThreads: [],
+      projects: [],
+    },
+  });
+});

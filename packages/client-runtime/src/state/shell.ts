@@ -7,6 +7,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
+import { environmentShellOverlaysAtom, withShellOverlay } from "./shellOverlay.ts";
 
 export interface EnvironmentShellSummary {
   readonly hasSnapshot: boolean;
@@ -131,7 +132,7 @@ function createEnvironmentShellProgressAtoms(
 export function createEnvironmentShellAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentShells.EnvironmentShells | R, E>,
 ) {
-  const stateAtom = Atom.family((environmentId: EnvironmentId) =>
+  const syncedStateAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(
       Stream.unwrap(
         Effect.map(EnvironmentShells.EnvironmentShells, (shells) => shells.changes(environmentId)),
@@ -141,6 +142,31 @@ export function createEnvironmentShellAtoms<R, E>(
       },
     ),
   );
+
+  // Every reader sees another party's newer rows while this client is not connected (see
+  // shellOverlay.ts). Memoized so an unchanged state and overlay keep one object for the views.
+  const stateAtom = Atom.family((environmentId: EnvironmentId) => {
+    type Result = Atom.Type<ReturnType<typeof syncedStateAtom>>;
+    let previous: {
+      readonly result: Result;
+      readonly overlay: unknown;
+      readonly mapped: Result;
+    } | null = null;
+    return Atom.make((get): Result => {
+      const result = get(syncedStateAtom(environmentId));
+      const overlay = get(environmentShellOverlaysAtom).get(environmentId);
+      if (previous !== null && previous.result === result && previous.overlay === overlay)
+        return previous.mapped;
+      let mapped: Result = result;
+      if (overlay !== undefined) {
+        const state = AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE);
+        const next = withShellOverlay(state, overlay);
+        if (next !== state) mapped = AsyncResult.success(next);
+      }
+      previous = { result, overlay, mapped };
+      return mapped;
+    }).pipe(Atom.withLabel(`environment-shell-state:${environmentId}`));
+  });
 
   const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
@@ -177,3 +203,4 @@ export * from "./shellPullRequests.ts";
 export * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 export * from "./snapshots.ts";
 export * from "./steadyShells.ts";
+export * from "./shellOverlay.ts";

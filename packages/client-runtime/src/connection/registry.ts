@@ -184,6 +184,15 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /**
+     * A plugin-managed environment connects only while its plugin reports it running: a stopped
+     * or deleted sandbox would otherwise be retried for as long as the client runs. Kept in
+     * memory; until its plugin answers, a managed environment waits.
+     */
+    readonly setManagedRunning: (
+      environmentId: EnvironmentId,
+      running: boolean,
+    ) => Effect.Effect<void>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
@@ -331,6 +340,13 @@ export const make = Effect.gen(function* () {
   }
 
   const leaseLocks = yield* Ref.make<ReadonlyMap<EnvironmentId, LeaseLock>>(new Map());
+  const runningManaged = new Set<EnvironmentId>();
+  const heldManaged = (entry: ConnectionCatalogEntry) =>
+    !runningManaged.has(entry.target.environmentId) &&
+    connectionRoutes(entry).some((route) => {
+      const profile = Option.getOrNull(route.profile);
+      return profile?._tag === "BearerConnectionProfile" && profile.managedBy !== undefined;
+    });
   const leaseLocksGuard = yield* Semaphore.make(1);
   const started = yield* Ref.make(false);
 
@@ -446,7 +462,8 @@ export const make = Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
-            initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
+            initiallyDesired:
+              entry.enabled && entry.unsupportedReason === undefined && !heldManaged(entry),
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
@@ -1311,6 +1328,24 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
     );
+  const setManagedRunning = Effect.fn("EnvironmentRegistry.setManagedRunning")(function* (
+    environmentId: EnvironmentId,
+    running: boolean,
+  ) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        if (runningManaged.has(environmentId) === running) return;
+        if (running) runningManaged.add(environmentId);
+        else runningManaged.delete(environmentId);
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        if (entry === undefined || lease === undefined || !entry.enabled) return;
+        if (entry.unsupportedReason !== undefined) return;
+        yield* running ? lease.supervisor.connect : lease.supervisor.disconnect;
+      }),
+    );
+  });
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (
     environmentId: EnvironmentId,
     enabled: boolean,
@@ -1351,7 +1386,9 @@ export const make = Effect.gen(function* () {
           return nextEntries;
         });
         if (lease !== undefined) {
-          yield* enabled ? lease.supervisor.connect : lease.supervisor.disconnect;
+          yield* enabled && !heldManaged(next)
+            ? lease.supervisor.connect
+            : lease.supervisor.disconnect;
         } else if (enabled) {
           yield* createServiceScope(next);
         }
@@ -1474,7 +1511,7 @@ export const make = Effect.gen(function* () {
             new Map(current).set(environmentId, { ...lease, entry: next }),
           );
           if (error !== null) yield* lease.supervisor.disconnect;
-          else if (next.enabled) yield* lease.supervisor.connect;
+          else if (next.enabled && !heldManaged(next)) yield* lease.supervisor.connect;
         }
         yield* SubscriptionRef.update(entries, (current) =>
           new Map(current).set(environmentId, next),
@@ -1497,6 +1534,7 @@ export const make = Effect.gen(function* () {
     followServerLabel,
     removeRelayEnvironments,
     retryNow,
+    setManagedRunning,
     setEnabled,
     setPinned,
     setCompatibility,

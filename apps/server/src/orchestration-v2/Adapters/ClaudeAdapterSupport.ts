@@ -60,6 +60,8 @@ export const ClaudeProviderCapabilities = {
     canCreateEmptyThread: true,
     canReadThreadSnapshot: false,
     canRollbackThread: true,
+    canRollbackWithinTurn: true,
+    canCutStep: true,
     canForkThread: true,
     canForkFromTurn: true,
     canForkWhileSourceRunning: true,
@@ -288,6 +290,14 @@ export interface ClaudeAgentSdkSubagentLookupInput {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
 
+/** One entry of a Claude session transcript, as the SDK reads it back. */
+export interface ClaudeHistoryMessage {
+  readonly type: string;
+  readonly uuid: string;
+  readonly isQueuedCommand?: unknown;
+  readonly message: { readonly content: unknown; readonly model?: unknown; readonly id?: unknown };
+}
+
 export interface ClaudeAgentSdkQueryRunnerShape {
   readonly allocateSessionId: Effect.Effect<string, ClaudeAgentSdkQueryRunnerError>;
   readonly open: (
@@ -299,6 +309,14 @@ export interface ClaudeAgentSdkQueryRunnerShape {
     ForkSessionResult & { readonly headMessageId?: string },
     ClaudeAgentSdkQueryRunnerError
   >;
+  /**
+   * A session's transcript entries, oldest first, wherever its project folder is now. A runner
+   * without it cannot rewind into a turn.
+   */
+  readonly sessionMessages?: (input: {
+    readonly sessionId: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }) => Effect.Effect<ReadonlyArray<ClaudeHistoryMessage>, ClaudeAgentSdkQueryRunnerError>;
   readonly subagentLaunchToolUseId: (
     input: ClaudeAgentSdkSubagentLookupInput,
   ) => Effect.Effect<string | null, ClaudeAgentSdkQueryRunnerError>;
@@ -377,6 +395,12 @@ export const layerQueryRunner: Layer.Layer<
       forkSession: Effect.fnUntraced(function* (input) {
         const runner = yield* getRunner;
         return yield* runner.forkSession(input);
+      }),
+      // Rewinding into a turn needs it; a runner without it refuses inside rollbackClaudeStep.
+      sessionMessages: Effect.fnUntraced(function* (input) {
+        const runner = yield* getRunner;
+        if (runner.sessionMessages === undefined) return [];
+        return yield* runner.sessionMessages(input);
       }),
       subagentLaunchToolUseId: Effect.fnUntraced(function* (input) {
         const runner = yield* getRunner;

@@ -52,6 +52,7 @@ import {
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { TimelineStepRewindButton } from "./TimelineStepRewindButton";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { environmentThreadShells } from "../../state/threads";
@@ -823,6 +824,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               timestampFormat={timestampFormat}
             />
           ) : null}
+          <TimelineStepRewindButton projectedItem={workEntry.projectedItem} placement="row" />
           {createdThread ? (
             <button
               type="button"

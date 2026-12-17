@@ -66,6 +66,7 @@ import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
+import * as StepCut from "./stepCut.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
@@ -101,6 +102,13 @@ import {
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
+import {
+  refusalAdapterForDriver,
+  refusalPromptFor,
+  refusalLogLine,
+  refusalMarkerFor,
+  REFUSAL_NOTICE_TITLE,
+} from "@t3tools/provider-core/server/refusal";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -149,7 +157,7 @@ interface TurnOwner {
   readonly runOrdinal: number;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterTurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "cwd">;
+  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "cwd" | "refusal">;
 }
 
 interface ActiveTurn {
@@ -419,6 +427,10 @@ interface UserToolRules {
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
+// OpenCode's own browser tools attach only in its desktop app, so here they never work:
+// denied, the agent reaches for T3's preview tools instead.
+const browserRules: ReadonlyArray<Rule> = [{ action: "browser", resource: "*", effect: "deny" }];
+
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
@@ -446,6 +458,7 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
+  ...browserRules,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
@@ -1289,6 +1302,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           completedAt,
         },
       });
+
+    /**
+     * Layer 4 on a provider without a structured signal. Runs only once a turn completed: the
+     * notice is the marker the repair worker reads, and it carries the matched span for the log.
+     */
+    const emitRefusalNotice = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      terminal: TurnTerminal,
+    ) {
+      // Detection reports a refusal even when recovery is off; the worker decides the rest.
+      const policy = turn.input.runtimePolicy.refusal;
+      if (terminal.status !== "completed") return;
+      const adapter = refusalAdapterForDriver(driver);
+      if (adapter === null) return;
+      const marker = refusalMarkerFor({
+        adapter,
+        text: turn.answer ?? "",
+        hadToolUse: turn.tools.size > 0,
+        detect: policy?.detect !== false,
+        textHeuristics: policy?.textHeuristics !== false,
+        rung: policy?.rung ?? 0,
+      });
+      if (marker === null) return;
+      const now = yield* DateTime.now;
+      const nativeId = `refusal:${turn.providerTurn.id}`;
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem: {
+          ...itemBase(state, turn, nativeId, "completed", now, now, now),
+          type: "system_notice",
+          title: REFUSAL_NOTICE_TITLE,
+          message: marker.text,
+          refusal: marker.notice,
+        },
+      });
+      yield* Effect.logInfo(
+        refusalLogLine({
+          provider: adapter.kind,
+          class: marker.notice.class,
+          bucket: marker.notice.bucket,
+          rung: policy?.rung ?? 0,
+          model: turn.input.modelSelection.model,
+          ...(marker.span === undefined ? {} : { span: marker.span }),
+          outcome: "detected",
+        }),
+      );
+    });
 
     const emitText = Effect.fnUntraced(function* (
       state: ThreadState,
@@ -2671,6 +2733,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status,
         terminal.status === "failed" ? terminal.failure : undefined,
       );
+      yield* emitRefusalNotice(state, turn, terminal);
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
@@ -4977,6 +5040,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
         }),
+        // Refusal recovery's real system-prompt channel: session instructions, not a user turn.
+        turnInput.runtimePolicy.refusal?.prompt,
         t3OrchestrationSystemPrompt(
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
@@ -5385,7 +5450,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const skills = yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
-      const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
+      const messageText = turnInput.resume
+        ? ""
+        : refusalPromptFor(turnInput.runtimePolicy.refusal, yield* promptText(turnInput));
       if (!sending()) return;
       return yield* client.session
         .prompt({
@@ -6127,6 +6194,51 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!threads.has(sessionId)) {
             yield* runtime.resumeThread({ providerThread });
             yield* ensureQuiet(sessionId, "roll back");
+          }
+          const cut = target.type === "provider_turn" ? target.cut : undefined;
+          if (cut !== undefined) {
+            const step = yield* StepCut.stepBoundary(client, sessionId, providerThread.id, cut);
+            if (cut.only === true) {
+              const state = threads.get(sessionId);
+              if (step !== null && (!step.agent || state === undefined)) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: OPENCODE_PROVIDER,
+                  detail: "Only a step the agent took can be cut out of an OpenCode session.",
+                });
+              }
+              if (step !== null && state !== undefined) {
+                if (cut.annotate === true) {
+                  yield* StepCut.annotateMessage(
+                    connection,
+                    sessionId,
+                    state.directory,
+                    step.messageId,
+                  );
+                  return { ...(yield* snapshotOf(providerThread, sessionId)), annotated: true };
+                }
+                yield* StepCut.removeMessage(
+                  connection,
+                  sessionId,
+                  state.directory,
+                  step.messageId,
+                );
+              }
+              return {
+                ...(yield* snapshotOf(providerThread, sessionId)),
+                ...(step === null
+                  ? {}
+                  : {
+                      cutFromOrdinal: step.ordinal,
+                      ...(step.next === undefined ? {} : { cutToOrdinal: step.next }),
+                    }),
+              };
+            }
+            // The step's message sits before every later turn's prompt, so one revert cuts both.
+            if (step !== null) yield* rollBackTo(sessionId, SessionMessage.ID.make(step.messageId));
+            return {
+              ...(yield* snapshotOf(providerThread, sessionId)),
+              ...(step === null ? {} : { cutFromOrdinal: step.ordinal }),
+            };
           }
           const boundary = yield* boundaryAfter(
             sessionId,

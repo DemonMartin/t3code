@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { type Atom as AtomType, Atom, AsyncResult } from "effect/reactivity";
 
 import { pluginThreadDetailsViews } from "../plugins.ts";
+import { managedPluginOwnerKey } from "../plugins/managed.ts";
 
 export interface PluginEnvironmentStatus {
   readonly key: string;
@@ -29,15 +30,19 @@ export function createPluginSummaryAtoms(input: {
     readonly input: { readonly pluginId: string; readonly viewId: string };
   }) => AtomType.Atom<AsyncResult.AsyncResult<PluginView, unknown>>;
 }) {
-  /** One row per connected environment; a catalog that is still loading is null. */
+  // The last catalog each environment answered. A plugin's change reloads its catalog; until the
+  // new one arrives the old one stands, so launchers and their open pickers do not blink away.
+  const lastCatalogs = new Map<EnvironmentId, PluginCatalog>();
+  /** One row per connected environment; a catalog that has never loaded is null. */
   const pluginCatalogsAtom = Atom.make((get) =>
-    get(input.connectedEnvironmentIdsAtom).map((environmentId) => ({
-      environmentId,
-      catalog: AsyncResult.getOrElse(
+    get(input.connectedEnvironmentIdsAtom).map((environmentId) => {
+      const loaded = AsyncResult.getOrElse(
         get(input.pluginCatalog({ environmentId, input: {} })),
         () => null,
-      ),
-    })),
+      );
+      if (loaded !== null) lastCatalogs.set(environmentId, loaded);
+      return { environmentId, catalog: loaded ?? lastCatalogs.get(environmentId) ?? null };
+    }),
   );
   /**
    * Toned status items per environment, for thread rows. Read once per environment and kept
@@ -98,6 +103,9 @@ export function createPluginSummaryAtoms(input: {
                         (command) => command.id === block.connect.command,
                       );
                       if (!command) return [];
+                      const resume = plugin.commands.find(
+                        (command) => command.id === block.resume?.command,
+                      );
                       return [
                         {
                           ...block,
@@ -108,6 +116,16 @@ export function createPluginSummaryAtoms(input: {
                             permission: command.permission,
                             input: block.connect.input,
                           } satisfies PluginCommandInput,
+                          ...(block.resume && resume
+                            ? {
+                                resumeCommand: {
+                                  pluginId: plugin.id,
+                                  commandId: resume.id,
+                                  permission: resume.permission,
+                                  input: block.resume.input,
+                                } satisfies PluginCommandInput,
+                              }
+                            : {}),
                         },
                       ];
                     });
@@ -115,7 +133,53 @@ export function createPluginSummaryAtoms(input: {
           ),
     ),
   );
-  return { pluginCatalogsAtom, pluginStatusByEnvironmentAtom, managedPluginEnvironmentsAtom };
+  /**
+   * The owners (`managedPluginOwnerKey`) whose managed-environment lists have loaded, so an
+   * environment missing from one is known to be gone rather than not yet reported.
+   */
+  const managedPluginViewsLoadedAtom = Atom.make((get): ReadonlySet<string> => {
+    const next = new Set<string>();
+    for (const { environmentId, catalog } of get(pluginCatalogsAtom)) {
+      for (const plugin of catalog?.plugins ?? []) {
+        if (plugin.status !== "active") continue;
+        const views = plugin.views.filter((view) => view.location === "managed-environments");
+        if (
+          views.length > 0 &&
+          views.every((view) =>
+            AsyncResult.isSuccess(
+              get(
+                input.pluginView({
+                  environmentId,
+                  input: { pluginId: plugin.id, viewId: view.id },
+                }),
+              ),
+            ),
+          )
+        )
+          next.add(managedPluginOwnerKey({ environmentId, pluginId: plugin.id }));
+      }
+    }
+    const previous = Option.getOrNull(get.self<ReadonlySet<string>>());
+    return previous !== null &&
+      previous.size === next.size &&
+      [...next].every((key) => previous.has(key))
+      ? previous
+      : next;
+  });
+  return {
+    pluginCatalogsAtom,
+    pluginStatusByEnvironmentAtom,
+    managedPluginEnvironmentsAtom,
+    managedPluginViewsLoadedAtom,
+  };
 }
 
-export { createManagedPluginConnections } from "../plugins/managed.ts";
+export {
+  createManagedPluginConnections,
+  managedEnvironmentOwners,
+  managedEnvironmentWakeStep,
+  managedOfflineCatalogEntries,
+  managedPluginOwnerKey,
+  withManagedOfflineEntries,
+  type ManagedPluginEnvironment,
+} from "../plugins/managed.ts";

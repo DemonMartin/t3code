@@ -73,6 +73,7 @@ import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
@@ -2195,6 +2196,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
               eventSink,
               IdAllocator.layer,
               ThreadCommandExecutor.layer,
+              ServerSettings.ServerSettingsService.layerTest(),
             ).pipe(Layer.provideMerge(git)),
           ),
         ),

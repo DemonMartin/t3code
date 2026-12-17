@@ -33,6 +33,7 @@ import {
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
+import { managedEnvironmentOwnersAtom } from "../state/plugins";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
@@ -100,6 +101,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
         selectProjectGroupingSettings(getClientSettings()),
+        appAtomRegistry.get(managedEnvironmentOwnersAtom),
       ),
       handleNewThread,
     };

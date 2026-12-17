@@ -25,6 +25,7 @@ import {
   type ProviderInteractionMode,
   type ProviderUserInputAnswers,
   type RunId,
+  type TurnItemId,
   type RuntimeMode,
   type RuntimeRequestId,
   type ThreadGroup,
@@ -270,11 +271,22 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
 }
 
+export interface RecordThreadEnvironmentNoticeInput extends ThreadCommandInput {
+  readonly text: string;
+}
+
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly restoreFiles?: boolean;
   readonly checkpointId?: string;
   readonly scopeId?: string;
   readonly turnCount?: number;
+  /**
+   * Also cuts the run the checkpoint follows: the model step that produced this item, and all
+   * after it, leave the conversation. Files stay as they are, so `restoreFiles` must be false.
+   */
+  readonly fromItemId?: TurnItemId;
+  /** With `fromItemId`: only that step leaves; later steps and turns stay. */
+  readonly keepLater?: boolean;
 }
 
 export type StopThreadSessionInput = ThreadCommandInput;
@@ -1164,12 +1176,26 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
   },
 );
 
+/** Notes in a thread that a setting of its environment changed; it shows like a model change. */
+export const recordThreadEnvironmentNotice = Effect.fn(
+  "EnvironmentCommands.recordThreadEnvironmentNotice",
+)(function* (input: RecordThreadEnvironmentNoticeInput) {
+  return yield* dispatch({
+    type: "thread.environment-notice.record",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    text: input.text,
+  });
+});
+
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",
         ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+        ...(input.fromItemId === undefined ? {} : { fromItemId: input.fromItemId }),
+        ...(input.keepLater === true ? { keepLater: true } : {}),
         commandId: yield* allocateCommandId(input),
         threadId: input.threadId,
         scopeId: CheckpointScopeId.make(input.scopeId),
@@ -1200,6 +1226,8 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     return yield* dispatch({
       type: "checkpoint.rollback",
       ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+      ...(input.fromItemId === undefined ? {} : { fromItemId: input.fromItemId }),
+      ...(input.keepLater === true ? { keepLater: true } : {}),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       scopeId: checkpoint.scopeId,

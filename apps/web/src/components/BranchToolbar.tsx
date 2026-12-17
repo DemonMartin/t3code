@@ -12,12 +12,22 @@ import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-
+import { pluginEnvironmentLaunchers } from "@t3tools/client-runtime/plugins";
+import { type PluginAutoLaunchControl, usePluginAutoLauncher } from "./chat/usePluginAutoLaunch";
+import type { PluginLaunchOptionsControl } from "./chat/usePluginLaunchOptions";
+import { PluginLaunchOptionPickers } from "./plugins/PluginLaunchOptionPickers";
 import type { PluginInput, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { pluginCatalogsAtom } from "../state/plugins";
 
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  BoxIcon,
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  PlusIcon,
+  ScaleIcon,
+} from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -138,6 +148,8 @@ export interface BranchToolbarHandle {
 }
 
 interface BranchToolbarProps {
+  /** The settings the draft's launcher offers, shown beside Run on while it is the target. */
+  launchOptions?: PluginLaunchOptionsControl | undefined;
   pluginLaunchContext?: () => PluginInput;
   onPluginLaunchAccepted?: (input: PluginInput) => void;
   layout?: "composer" | "panel";
@@ -210,12 +222,16 @@ function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string,
     });
 }
 
+// Cannot collide with a server-minted environment ID.
+const AUTO_LAUNCH_VALUE = "action:auto-launch";
+
 interface RunContextSelectorProps {
   mode?: "toolbar" | "machine" | "workspace";
   launcherContext?: () => PluginInput;
   onLaunchAccepted?: (input: PluginInput) => void;
+  /** Set while the draft's first send starts through a launcher instead of a machine. */
+  autoLaunch?: PluginAutoLaunchControl;
   badgeWorkspaceMode?: boolean;
-
   workspaceRoot?: string;
   forceNewWorktree: boolean;
   /** False when the folder has no repository a worktree could come from. */
@@ -243,8 +259,8 @@ const RunContextSelector = memo(function RunContextSelector({
   mode = "toolbar",
   launcherContext,
   onLaunchAccepted,
+  autoLaunch,
   badgeWorkspaceMode = false,
-
   workspaceRoot,
   forceNewWorktree: requestedForceNewWorktree,
   offersWorkspaceModes,
@@ -275,16 +291,11 @@ const RunContextSelector = memo(function RunContextSelector({
   const catalogs = useAtomValue(pluginCatalogsAtom);
   const launchers =
     launcherContext && !envLocked && mode !== "workspace"
-      ? (
-          catalogs.find((row) => row.environmentId === environmentId)?.catalog?.plugins ?? []
-        ).flatMap((plugin) =>
-          plugin.status === "active"
-            ? plugin.views
-                .filter((view) => view.location === "environment-launcher")
-                .map((view) => ({ pluginId: plugin.id, viewId: view.id, title: view.title }))
-            : [],
+      ? pluginEnvironmentLaunchers(
+          catalogs.find((row) => row.environmentId === environmentId)?.catalog,
         )
       : [];
+  const autoLaunchTitle = autoLaunch?.active ? autoLaunch.launcher.title : undefined;
   const [launch, setLaunch] = useState<{
     pluginId: string;
     viewId: string;
@@ -326,7 +337,8 @@ const RunContextSelector = memo(function RunContextSelector({
       ? !showMachineMenu
       : (envModeLocked || !showWorkspaceMenu) && launchers.length === 0);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
-  const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
+  const machineLabel =
+    autoLaunchTitle ?? autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
   const panelLabel = isPanel ? gt`Run context: ${{ context }}` : undefined;
 
@@ -358,7 +370,12 @@ const RunContextSelector = memo(function RunContextSelector({
       render={<span className="relative inline-flex shrink-0" />}
       label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
     >
-      {autoEnvironmentLabel ? (
+      {autoLaunchTitle !== undefined ? (
+        <BoxIcon
+          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
+          aria-hidden="true"
+        />
+      ) : autoEnvironmentLabel ? (
         <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
@@ -394,7 +411,9 @@ const RunContextSelector = memo(function RunContextSelector({
           workspaceLabel
         )}
       </ComposerContextLabel>
-      {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}
+      {mode === "machine" && !offersWorkspaceModes && autoLaunchTitle === undefined
+        ? workspaceIcon
+        : null}
     </>
   );
 
@@ -466,12 +485,22 @@ const RunContextSelector = memo(function RunContextSelector({
                   <T>Run on</T>
                 </MenuGroupLabel>
                 <MenuRadioGroup
-                  value={autoEnvironmentLabel ? "auto" : environmentId}
-                  onValueChange={(value) =>
-                    value === "auto"
-                      ? onAutoEnvironment?.()
-                      : onEnvironmentChange?.(value as EnvironmentId)
+                  value={
+                    autoLaunchTitle !== undefined
+                      ? AUTO_LAUNCH_VALUE
+                      : autoEnvironmentLabel
+                        ? "auto"
+                        : environmentId
                   }
+                  onValueChange={(value) => {
+                    if (value === AUTO_LAUNCH_VALUE) {
+                      autoLaunch?.setActive(true);
+                      return;
+                    }
+                    autoLaunch?.setActive(false);
+                    if (value === "auto") onAutoEnvironment?.();
+                    else onEnvironmentChange?.(value as EnvironmentId);
+                  }}
                 >
                   {onAutoEnvironment && (
                     <MenuRadioItem
@@ -530,22 +559,36 @@ const RunContextSelector = memo(function RunContextSelector({
                       </Fragment>
                     );
                   })}
+                  {autoLaunch ? (
+                    <MenuRadioItem value={AUTO_LAUNCH_VALUE} closeOnClick>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <BoxIcon className="size-3" aria-hidden="true" />
+                        <span className="min-w-0 truncate">{autoLaunch.launcher.title}</span>
+                      </span>
+                    </MenuRadioItem>
+                  ) : null}
                 </MenuRadioGroup>
-                {launchers.map((launcher) => (
-                  <MenuItem
-                    key={`${launcher.pluginId}:${launcher.viewId}`}
-                    onClick={() => {
-                      if (launcherContext)
-                        setLaunch({
-                          ...launcher,
-                          context: { ...launcherContext(), requestId: randomUUID() },
-                        });
-                    }}
-                  >
-                    <PlusIcon className="size-3" />
-                    {launcher.title}
-                  </MenuItem>
-                ))}
+                {launchers
+                  .filter(
+                    (launcher) =>
+                      launcher.pluginId !== autoLaunch?.launcher.pluginId ||
+                      launcher.viewId !== autoLaunch.launcher.viewId,
+                  )
+                  .map((launcher) => (
+                    <MenuItem
+                      key={`${launcher.pluginId}:${launcher.viewId}`}
+                      onClick={() => {
+                        if (launcherContext)
+                          setLaunch({
+                            ...launcher,
+                            context: { ...launcherContext(), requestId: randomUUID() },
+                          });
+                      }}
+                    >
+                      <BoxIcon className="size-3" />
+                      {launcher.title}
+                    </MenuItem>
+                  ))}
                 {addTargets.length > 0 ? (
                   <MenuSub>
                     <MenuSubTrigger>
@@ -799,6 +842,7 @@ function useLabelsOverflow(): readonly [
 
 export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
+  launchOptions,
   pluginLaunchContext,
   onPluginLaunchAccepted,
   panelSection = "all",
@@ -884,11 +928,15 @@ export const BranchToolbar = memo(function BranchToolbar({
   const catalogs = useAtomValue(pluginCatalogsAtom);
   const hasLaunchers =
     !isServerThread &&
-    (catalogs.find((row) => row.environmentId === environmentId)?.catalog?.plugins ?? []).some(
-      (plugin) =>
-        plugin.status === "active" &&
-        plugin.views.some((view) => view.location === "environment-launcher"),
-    );
+    pluginEnvironmentLaunchers(catalogs.find((row) => row.environmentId === environmentId)?.catalog)
+      .length > 0;
+  const autoLaunch = usePluginAutoLauncher({
+    environmentId,
+    threadId,
+    unsentDraft: !isServerThread && !envLocked,
+  });
+  // A launcher gives its thread a checkout of its own: only the branch it starts from applies.
+  const offersWorkspaceModes = showGitControls && autoLaunch?.active !== true;
   const addTargets = useAddProjectTargets(activeProject, availableEnvironments);
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
@@ -911,7 +959,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   if (!activeProject) return null;
 
   const startsNewWorktree =
-    showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
+    offersWorkspaceModes && effectiveEnvMode === "worktree" && activeWorktreePath === null;
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
@@ -928,8 +976,9 @@ export const BranchToolbar = memo(function BranchToolbar({
         }
       : {}),
     ...(onPluginLaunchAccepted ? { onLaunchAccepted: onPluginLaunchAccepted } : {}),
+    ...(autoLaunch ? { autoLaunch } : {}),
     forceNewWorktree,
-    offersWorkspaceModes: showGitControls,
+    offersWorkspaceModes,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
     onAutoEnvironment,
@@ -974,6 +1023,9 @@ export const BranchToolbar = memo(function BranchToolbar({
           />
         ) : null}
         {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
+        {panelSection !== "branch" && launchOptions ? (
+          <PluginLaunchOptionPickers control={launchOptions} displayMode="panel" />
+        ) : null}
         {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
@@ -1006,6 +1058,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
+          {launchOptions ? <PluginLaunchOptionPickers control={launchOptions} /> : null}
         </div>
       ) : null}
       {showGitControls || showEnvironmentIndicator ? (
@@ -1028,6 +1081,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                     }
                   : {})}
                 {...(onPluginLaunchAccepted ? { onLaunchAccepted: onPluginLaunchAccepted } : {})}
+                autoLaunch={autoLaunch ?? undefined}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={envLocked}
@@ -1036,7 +1090,8 @@ export const BranchToolbar = memo(function BranchToolbar({
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />
-              {showGitControls ? (
+              {launchOptions ? <PluginLaunchOptionPickers control={launchOptions} /> : null}
+              {offersWorkspaceModes ? (
                 <Separator
                   orientation="vertical"
                   className="mx-0.5 h-3.5!"
@@ -1045,7 +1100,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               ) : null}
             </>
           )}
-          {showGitControls ? (
+          {offersWorkspaceModes ? (
             <BranchToolbarEnvModeSelector
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}

@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
+import { rollbackClaudeStep } from "./ClaudeStepCut.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -141,6 +142,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RefusalNotice,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2Subagent,
@@ -290,6 +292,13 @@ import {
 } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
+  refusalAdapterForDriver,
+  refusalPromptFor,
+  refusalLogLine,
+  refusalMarkerFor,
+  REFUSAL_NOTICE_TITLE,
+} from "@t3tools/provider-core/server/refusal";
+import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
@@ -314,6 +323,7 @@ import {
   type ClaudeAgentSdkSubagentLookupInput,
   type ClaudeAgentSdkThreadIdentity,
   type ClaudeFlagSettings,
+  type ClaudeHistoryMessage,
   type ClaudePermissionRule,
   type ClaudeQueryRunnerLayerEnv,
 } from "./ClaudeAdapterSupport.ts";
@@ -345,6 +355,17 @@ export {
 };
 
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
+
+/**
+ * Where appended inline context starts in a prompt that may also carry a refusal envelope, which
+ * puts `</command>` and closing tags after the body. Falls back to the body's own length.
+ */
+function inlineContextStartsAt(prompt: string, inlineContext: string): number {
+  const tail = inlineContext.trimEnd();
+  if (tail.length === 0) return prompt.length;
+  const found = prompt.lastIndexOf(tail);
+  return found === -1 ? Math.max(0, prompt.length - tail.length) : found;
+}
 
 interface ClaudeCacheCreation {
   readonly ephemeral_1h_input_tokens: number;
@@ -1398,7 +1419,11 @@ const decodeClaudeHistoryMessages = Schema.decodeUnknownEffect(
         type: Schema.String,
         uuid: Schema.String,
         isQueuedCommand: Schema.optional(Schema.Unknown),
-        message: Schema.Struct({ content: Schema.Unknown, model: Schema.optional(Schema.Unknown) }),
+        message: Schema.Struct({
+          content: Schema.Unknown,
+          model: Schema.optional(Schema.Unknown),
+          id: Schema.optional(Schema.Unknown),
+        }),
       }),
     ),
   ),
@@ -1415,13 +1440,6 @@ const decodeClaudeSubagentMessages = Schema.decodeUnknownEffect(
     ),
   ),
 );
-
-interface ClaudeHistoryMessage {
-  readonly type: string;
-  readonly uuid: string;
-  readonly isQueuedCommand?: unknown;
-  readonly message: { readonly content: unknown; readonly model?: unknown };
-}
 
 // The placeholder reply the CLI records for a failed request.
 function claudeHistoryEndsOnFailedRequest(messages: ReadonlyArray<ClaudeHistoryMessage>): boolean {
@@ -2482,6 +2500,19 @@ export const makeClaudeQueryRunner = (
           : result.headMessageId;
         return headMessageId === undefined ? result : { ...result, headMessageId };
       }),
+      sessionMessages: Effect.fn("ClaudeAgentSdkQueryRunner.sessionMessages")(
+        function* (input: { readonly sessionId: string; readonly environment: NodeJS.ProcessEnv }) {
+          // In the worker: the SDK reads the Claude home from the process environment.
+          const transcript = yield* runClaudeWorker({ method: "getSessionMessages", ...input });
+          return yield* decodeClaudeHistoryMessages(transcript);
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError((cause) => queryRunnerError(cause, "getSessionMessages")),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(Path.Path, path),
+          ),
+      ),
       subagentLaunchToolUseId: Effect.fn("ClaudeAgentSdkQueryRunner.subagentLaunchToolUseId")(
         function* (input: ClaudeAgentSdkSubagentLookupInput) {
           const protocolLogger = makeClaudeAgentSdkProtocolLogger({
@@ -2739,6 +2770,8 @@ export function makeClaudeQueryOptions(input: {
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
+  /** The refusal-recovery preamble, appended after the launch arguments. */
+  readonly refusalPrompt?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
   /**
@@ -2769,6 +2802,7 @@ export function makeClaudeQueryOptions(input: {
   const launchAppendSystemPrompt = [
     input.appendSystemPromptFileText?.replace(/\r?\n$/, ""),
     launchArgAppendSystemPrompt,
+    input.refusalPrompt,
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
@@ -5813,6 +5847,8 @@ interface ActiveClaudeTurnContext {
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
   readonly planIds: Map<string, OrchestrationV2PlanArtifact["id"]>;
+  /** Whether any tool call started this turn; text heuristics skip turns that used tools. */
+  toolUseSeen: boolean;
   readonly assistant: {
     fallbackText: string;
     // Result-only replies of steered segments that ended before the current one.
@@ -5840,6 +5876,7 @@ interface ActiveClaudeTurnContext {
     } | null;
     // The CLI repeats a notice that ends a prompt as the turn's result text.
     noticeTexts: Set<string>;
+    sawRefusalNotice: boolean;
   };
   readonly reasoning: {
     messageId: string | null;
@@ -10078,6 +10115,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly presentation?: ClaudeToolPresentation | undefined;
         }) {
           const existing = findToolCall(input.context, input.nativeItemId);
+          input.context.toolUseSeen = true;
           if (existing !== undefined) {
             // Permission callbacks can start calls before assistant frames provide their display name and icon.
             if (input.presentation === undefined || existing.presentation !== undefined) {
@@ -11128,6 +11166,116 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        /**
+         * One refusal notice, or undefined when detection is off or finds nothing. The text is
+         * the sentence the timeline shows; the record is what the recovery worker reads.
+         */
+        const claudeRefusal = Effect.fnUntraced(function* (input: {
+          readonly context: ActiveClaudeTurnContext;
+          readonly text: string;
+          readonly stopReason?: string | null;
+        }) {
+          // Detection reports a refusal even when recovery is off; the worker decides the rest.
+          const policy = input.context.input.runtimePolicy.refusal;
+          const adapter = refusalAdapterForDriver(CLAUDE_PROVIDER);
+          if (adapter === null) return null;
+          const marker = refusalMarkerFor({
+            adapter,
+            text: input.text,
+            hadToolUse: input.context.toolUseSeen,
+            ...(input.stopReason === undefined ? {} : { stopReason: input.stopReason }),
+            detect: policy?.detect !== false,
+            textHeuristics: policy?.textHeuristics !== false,
+            rung: policy?.rung ?? 0,
+          });
+          if (marker === null) return null;
+          yield* Effect.logInfo(
+            refusalLogLine({
+              provider: adapter.kind,
+              class: marker.notice.class,
+              bucket: marker.notice.bucket,
+              rung: policy?.rung ?? 0,
+              model: input.context.input.modelSelection.model,
+              ...(marker.span === undefined ? {} : { span: marker.span }),
+              outcome: "detected",
+            }),
+          );
+          return marker;
+        });
+
+        /** Claude's own sentence is better than ours, but it does not always send one. */
+        const refusalFallbackText =
+          refusalAdapterForDriver(CLAUDE_PROVIDER)?.noticeText ?? "Claude declined this request.";
+
+        /** Emits one notice item; `message` is what the timeline shows. */
+        const emitClaudeSystemNotice = Effect.fnUntraced(function* (input: {
+          readonly context: ActiveClaudeTurnContext;
+          readonly nativeItemId: string;
+          readonly strength: "strong" | "weak";
+          readonly message: string;
+          readonly refusal?: OrchestrationV2RefusalNotice;
+          /** Defaults to now; a notice raised at finalize time belongs to the result's instant. */
+          readonly at?: DateTime.Utc;
+        }) {
+          const { context, nativeItemId, strength, message, refusal } = input;
+          const now = input.at ?? (yield* DateTime.now);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CLAUDE_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { driver: CLAUDE_PROVIDER, nativeId: nativeItemId, strength },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              type: "system_notice",
+              status: "completed",
+              title: REFUSAL_NOTICE_TITLE,
+              message,
+              ...(refusal === undefined ? {} : { refusal }),
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
+        /**
+         * Layer 4. Claude answers a classifier refusal with `stop_reason: "refusal"` on a success
+         * body and empty content; only that structured signal reaches this provider. The anchored
+         * text heuristic covers a hedge Claude made on its own. A notice the CLI itself sent this
+         * turn wins: it was emitted, in Claude's own words, where it arrived.
+         */
+        const detectClaudeRefusal = Effect.fnUntraced(function* (input: {
+          readonly context: ActiveClaudeTurnContext;
+          readonly status: string;
+          readonly result?: SDKResultMessage;
+        }) {
+          const seen = input.context.assistant.sawRefusalNotice;
+          input.context.assistant.sawRefusalNotice = false;
+          if (seen || input.status !== "completed") return null;
+          // An error result carries no body, so only a success result may supersede the answer.
+          const said =
+            input.result !== undefined && "result" in input.result
+              ? input.result.result
+              : undefined;
+          const marker = yield* claudeRefusal({
+            context: input.context,
+            text: said ?? input.context.assistant.lastReply?.text ?? "",
+            ...(input.result?.stop_reason === undefined
+              ? {}
+              : { stopReason: input.result.stop_reason }),
+          });
+          return marker;
+        });
+
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
           readonly context: ActiveClaudeTurnContext;
           readonly status: Extract<
@@ -11358,6 +11506,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 },
               });
             }
+          }
+
+          const refuseNotice = yield* detectClaudeRefusal(input);
+          if (refuseNotice !== null) {
+            yield* emitClaudeSystemNotice({
+              context: input.context,
+              nativeItemId: `refusal:${input.context.providerTurnId}`,
+              strength: "weak",
+              message: refuseNotice.text,
+              refusal: refuseNotice.notice,
+              at: input.completedAt,
+            });
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
@@ -13174,6 +13334,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             message.type === "system" &&
             (message.subtype === "model_refusal_fallback" ||
+              message.subtype === "model_refusal_no_fallback" ||
               (message.subtype === "informational" && message.level !== "info"))
           ) {
             if (
@@ -13218,36 +13379,34 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return;
             }
-            const now = yield* DateTime.now;
-            const nativeItemId = message.uuid;
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CLAUDE_PROVIDER,
-              turnItem: {
-                id: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId,
-                }),
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                nodeId: context.input.rootNodeId,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef: {
-                  driver: CLAUDE_PROVIDER,
-                  nativeId: nativeItemId,
-                  strength: "strong",
-                },
-                parentItemId: null,
-                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                type: "system_notice",
-                status: "completed",
-                title: message.content,
-                message: message.content,
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+            // This notice is the one to repair on, so the final scan must not add a second.
+            // Its wording is the CLI's, not always an anchored refusal phrase, so a marker that
+            // finds nothing still counts: the CLI itself is reporting the refusal.
+            let refusal: OrchestrationV2RefusalNotice | undefined;
+            if (message.subtype === "model_refusal_no_fallback") {
+              const policy = context.input.runtimePolicy.refusal;
+              const marker = yield* claudeRefusal({ context, text: message.content });
+              refusal =
+                marker?.notice ??
+                (policy?.detect === false
+                  ? undefined
+                  : {
+                      class: "classifier",
+                      bucket: null,
+                      signal: "structured",
+                      rung: policy?.rung ?? 0,
+                    });
+              if (refusal !== undefined) context.assistant.sawRefusalNotice = true;
+            }
+            yield* emitClaudeSystemNotice({
+              context,
+              nativeItemId: message.uuid,
+              strength: "strong",
+              message:
+                message.subtype === "model_refusal_no_fallback"
+                  ? message.content.trim() || refusalFallbackText
+                  : message.content,
+              ...(refusal === undefined ? {} : { refusal }),
             });
             return;
           }
@@ -14190,6 +14349,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : limitedCompaction !== null
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
+            // Detection runs in finalizeActiveTurn for every path; the flag only tells it a
+            // notice in Claude's own words already went out.
             // Claude answers a steer it has not read yet as the next native turn, which echoes
             // the steer. A result without echoes cannot prove that turn will come.
             if (
@@ -15576,6 +15737,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onStop,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
+            ...(turnInput.runtimePolicy.refusal?.prompt === undefined
+              ? {}
+              : { refusalPrompt: turnInput.runtimePolicy.refusal.prompt }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
@@ -15968,7 +16132,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               persistAttachmentBudget(nativeThreadId),
             );
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              refusalPromptFor(turnInput.runtimePolicy.refusal, turnInput.message.text),
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
@@ -15993,10 +16157,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ...(turnInput.inlineContextLength === undefined
                         ? {}
                         : {
-                            skillMentionsFrom:
-                              promptText.length -
-                              turnInput.message.text.slice(turnInput.inlineContextLength).trimEnd()
-                                .length,
+                            skillMentionsFrom: inlineContextStartsAt(
+                              promptText,
+                              turnInput.message.text.slice(turnInput.inlineContextLength),
+                            ),
                           }),
                       attachments: turnInput.message.attachments,
                       attachmentsDir,
@@ -16056,6 +16220,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               startedAt,
               itemOrdinals: new Map(),
               planIds: new Map(),
+              toolUseSeen: false,
               assistant: {
                 fallbackText: "",
                 earlierFallbackText: "",
@@ -16067,6 +16232,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 streamItems: new Map(),
                 lastReply: null,
                 noticeTexts: new Set(),
+                sawRefusalNotice: false,
               },
               reasoning: {
                 messageId: null,
@@ -16586,7 +16752,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? steerSelection
                 : undefined;
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              refusalPromptFor(currentTurn.input.runtimePolicy.refusal, turnInput.message.text),
               (
                 liveSteerSelection ??
                 compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
@@ -17835,6 +18001,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // The rewound history may no longer hold the turns that carried app notes.
               deliveredAppContext.set(resolveAdoptedNativeThreadId(nativeThreadId), new Map());
               const now = yield* DateTime.now;
+              // A rewind to a step, or a cut of one: see ClaudeStepCut.
+              const stepCut = yield* rollbackClaudeStep({
+                rollback: rollbackInput,
+                providerSessionId: input.providerSessionId,
+                now,
+                turnCursor: claudeTurnCursor,
+                fileSystem,
+                transcriptPath: locateClaudeTranscript(nativeThreadId),
+                ...(queryRunner.sessionMessages === undefined
+                  ? {}
+                  : {
+                      sessionMessages: queryRunner.sessionMessages({
+                        sessionId: nativeThreadId,
+                        environment: adapterOptions.environment,
+                      }),
+                    }),
+              });
+              if (stepCut !== null) return stepCut;
               const recordedCursor = yield* resolveClaudeRollbackResumeSessionAt(rollbackInput);
               const resumeSessionAt =
                 recordedCursor === null

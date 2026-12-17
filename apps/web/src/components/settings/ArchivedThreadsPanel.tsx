@@ -36,6 +36,8 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { PluginPanels } from "../plugins/PluginPanels";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -104,6 +106,8 @@ export function ArchivedThreadsPanel() {
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
+  // Plugins with their own archive (sandboxes the controller archived) list it here too.
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -388,6 +392,9 @@ export function ArchivedThreadsPanel() {
   const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
   return (
     <SettingsPageContainer className={empty ? "min-h-full" : ""}>
+      {primaryEnvironmentId ? (
+        <PluginPanels environmentId={primaryEnvironmentId} location="archived-threads" />
+      ) : null}
       {empty ? (
         <SettingsSection
           id={searchableSetting("archive").id}
