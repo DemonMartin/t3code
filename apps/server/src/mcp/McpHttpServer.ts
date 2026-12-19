@@ -81,6 +81,7 @@ import {
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import { ariaTreeWithin, compactAriaTree } from "./previewSnapshotText.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -526,6 +527,8 @@ const layerMcpAuthMiddleware = HttpRouter.middleware<{
 
 /** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
+/** Without `full`: a snapshot is sent again with every later step of the agent. */
+export const DEFAULT_SNAPSHOT_TEXT_BYTES = 12_000;
 const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
 // Page text and the ARIA tree both shrink to this before either drops below it.
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
@@ -572,8 +575,62 @@ const halveToFloor = (chars: number) =>
     ? Math.max(SNAPSHOT_TEXT_FLOOR_CHARS, Math.floor(chars / 2))
     : Math.floor(chars / 2);
 
-const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
+/** The page without layout and routine log lines, narrowed to one element when asked. */
+const focusSnapshotMetadata = (metadata: SnapshotMetadata, within: string | undefined) => {
   const omitted: Array<string> = [];
+  type LogEntry = {
+    readonly level?: string;
+    readonly failed?: boolean;
+    readonly status?: unknown;
+  };
+  const only = (
+    entries: ReadonlyArray<unknown>,
+    label: string,
+    matters: (entry: LogEntry) => boolean,
+  ) => {
+    const kept = entries.filter((entry) => matters(entry as LogEntry));
+    if (kept.length < entries.length) {
+      omitted.push(`${entries.length - kept.length} routine ${label} (full=true)`);
+    }
+    return kept;
+  };
+  const compact =
+    typeof metadata.accessibilityTree === "string"
+      ? compactAriaTree(metadata.accessibilityTree)
+      : undefined;
+  const part =
+    compact === undefined || within === undefined ? compact : ariaTreeWithin(compact, within);
+  if (within !== undefined && part === undefined) {
+    omitted.push(`accessibilityTree: nothing on the page matches ${cutText(within, 80)}`);
+  }
+  return {
+    omitted,
+    metadata: {
+      ...metadata,
+      ...(compact === undefined ? {} : { accessibilityTree: part ?? "" }),
+      ...(within === undefined ? {} : { visibleText: "" }),
+      consoleEntries: only(metadata.consoleEntries, "console entries", (entry) =>
+        /error|warn|assert/i.test(entry.level ?? ""),
+      ),
+      networkEntries: only(
+        metadata.networkEntries,
+        "network entries",
+        (entry) => entry.failed === true || Number(entry.status ?? 0) >= 400,
+      ),
+      actionTimeline: only(
+        metadata.actionTimeline,
+        "action timeline entries",
+        (entry) => entry.status === "failed" || entry.status === "interrupted",
+      ),
+    } satisfies SnapshotMetadata,
+  };
+};
+
+const boundSnapshotMetadata = (
+  metadata: SnapshotMetadata,
+  maxBytes: number,
+  omitted: Array<string> = [],
+) => {
   const { accessibilityTree, ...withoutTree } = metadata;
   const ariaTree = typeof accessibilityTree === "string" ? accessibilityTree : undefined;
   if (accessibilityTree !== undefined && ariaTree === undefined) {
@@ -625,7 +682,7 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     ...lists,
   });
   let text = encodeJsonText(value());
-  while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
+  while (utf8Length(text) > maxBytes) {
     // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
     const key =
       shedOrder.find((candidate) => lists[candidate].length > 0) ??
@@ -656,7 +713,7 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     );
   }
   if (ariaTree !== undefined && ariaTreeChars < ariaTree.length) {
-    omitted.push(`accessibilityTree after ${ariaTreeChars} characters`);
+    omitted.push(`accessibilityTree after ${ariaTreeChars} characters (narrow it with within)`);
   }
   for (const key of shedOrder) {
     if (dropped[key] > 0) {
@@ -893,7 +950,18 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 },
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
-              const bounded = boundSnapshotMetadata(metadata);
+              const focused =
+                payload?.full === true
+                  ? undefined
+                  : focusSnapshotMetadata(
+                      metadata,
+                      typeof payload?.within === "string" ? payload.within : undefined,
+                    );
+              const bounded = boundSnapshotMetadata(
+                focused?.metadata ?? metadata,
+                focused === undefined ? MAX_SNAPSHOT_TEXT_BYTES : DEFAULT_SNAPSHOT_TEXT_BYTES,
+                focused?.omitted,
+              );
               return new McpSchema.CallToolResult({
                 isError: false,
                 structuredContent:

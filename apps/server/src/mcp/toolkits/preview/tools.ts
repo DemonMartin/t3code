@@ -145,7 +145,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Pass `within` once you know the part you need; after an action, prefer `preview_wait_for` or `preview_evaluate` to check one thing. On your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -156,6 +156,16 @@ export const PreviewSnapshotTool = safeBrowserTool(
       save: Schema.optional(
         Schema.Boolean.annotate({
           description: "Write PNG, return `screenshotPath`.",
+        }),
+      ),
+      within: Schema.optional(
+        Schema.String.annotate({
+          description: "Only the first element with this role or name, such as main or dialog.",
+        }),
+      ),
+      full: Schema.optional(
+        Schema.Boolean.annotate({
+          description: "Default false: errors only from the logs, no element boxes, 12 KB.",
         }),
       ),
     }),

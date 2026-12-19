@@ -655,7 +655,7 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
         visibleText,
         accessibilityTree,
       });
-      const result = yield* callSnapshot({ includeImage: false });
+      const result = yield* callSnapshot({ includeImage: false, full: true });
       expect(result.isError).toBe(false);
       const metadata = result.structuredContent as {
         accessibilityTree: string;
@@ -668,6 +668,37 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
       expect(Buffer.byteLength(body?.type === "text" ? body.text : "", "utf8")).toBeLessThanOrEqual(
         McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
       );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves routine log lines and other parts of the page out unless asked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-focused-client", {
+        ...snapshotResult,
+        accessibilityTree: '- generic [ref=e1]:\n  - main [ref=e2]:\n    - button "Save" [ref=e3]',
+        consoleEntries: [
+          { level: "log", text: "connected", timestamp: "t" },
+          { level: "error", text: "boom", timestamp: "t" },
+        ],
+        networkEntries: [
+          { url: "/ok", method: "GET", status: 200, failed: false, timestamp: "t" },
+          { url: "/bad", method: "GET", status: 500, failed: false, timestamp: "t" },
+        ],
+      });
+      const whole = yield* callSnapshot({});
+      expect(whole.structuredContent).toMatchObject({
+        accessibilityTree: '- main [ref=e2]:\n  - button "Save" [ref=e3]',
+        consoleEntries: [{ text: "boom" }],
+        networkEntries: [{ url: "/bad" }],
+        omitted: ["1 routine console entries (full=true)", "1 routine network entries (full=true)"],
+      });
+      const part = yield* callSnapshot({ within: "button" });
+      expect(part.structuredContent).toMatchObject({
+        accessibilityTree: '- button "Save" [ref=e3]',
+        visibleText: "",
+      });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -688,7 +719,7 @@ it.effect("keeps the snapshot text under the agent's output ceiling", () =>
       };
       yield* serveSnapshots("mcp-bounded-client", oversized);
 
-      const snapshot = yield* callSnapshot({ includeImage: false });
+      const snapshot = yield* callSnapshot({ includeImage: false, full: true });
 
       expect(snapshot.isError).toBe(false);
       const [identity, text, notice] = snapshot.content;
