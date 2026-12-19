@@ -1007,6 +1007,8 @@ export const BranchToolbar = memo(function BranchToolbar({
       (!envLocked && (addTargets.length > 0 || hasLaunchers));
     const showMachineRow = showMachine && (panelSection === "all" || panelSection === "machine");
     const showWorkspaceRow =
+      // A launcher gives its thread a checkout of its own: this machine's says nothing.
+      autoLaunch?.active !== true &&
       (showGitControls || !showMachine || machineRowHidden) &&
       (panelSection === "all" || panelSection === "workspace");
     const showBranchRow = panelSection === "all" || panelSection === "branch";
@@ -1022,10 +1024,10 @@ export const BranchToolbar = memo(function BranchToolbar({
             badgeWorkspaceMode={badgeWorkspaceMode && showGitControls}
           />
         ) : null}
-        {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
-        {panelSection !== "branch" && launchOptions ? (
+        {showMachineRow && launchOptions ? (
           <PluginLaunchOptionPickers control={launchOptions} displayMode="panel" />
         ) : null}
+        {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
         {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"

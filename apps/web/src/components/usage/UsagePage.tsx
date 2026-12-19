@@ -42,6 +42,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { managedEnvironmentOwnersAtom } from "../../state/plugins";
 import { environmentPresentations } from "../../state/presentation";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -234,6 +235,13 @@ export function UsagePage() {
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  // A plugin-managed environment, such as a sandbox, uses its owner's accounts: its limits are the
+  // owner's again, or none.
+  const managedOwners = useAtomValue(managedEnvironmentOwnersAtom);
+  const withLimits = (environment: { readonly environmentId: EnvironmentId }) =>
+    !showingLimits || !managedOwners.has(environment.environmentId);
+  const listedEnvironments = environments.filter(withLimits);
+  const listedSelection = selectedEnvironments.filter(withLimits);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -241,7 +249,7 @@ export function UsagePage() {
     reportFailure: false,
   });
 
-  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+  const accessPrompts: UsageAccessPrompt[] = listedSelection.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
       environmentId: environment.environmentId,
       environmentLabel: environment.label,
@@ -277,6 +285,7 @@ export function UsagePage() {
       Promise.all(
         Array.from(presentations, ([environmentId, presentation]) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
+          if (managedOwners.has(environmentId)) return;
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
@@ -361,6 +370,7 @@ export function UsagePage() {
         ([environmentId, presentation]) =>
           presentation.connection.phase === "connected" &&
           presentation.serverConfig !== null &&
+          !managedOwners.has(environmentId) &&
           (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
       )
       .map(([environmentId]) => environmentId),
@@ -403,8 +413,8 @@ export function UsagePage() {
         <WorkspaceBreadcrumbSeparator />
         <WorkspaceBreadcrumbItem className="min-w-10 shrink">
           <UsageEnvironmentFilter
-            environments={environments}
-            selectedEnvironments={selectedEnvironments}
+            environments={listedEnvironments}
+            selectedEnvironments={listedSelection}
             selectedEnvironmentIds={selectedEnvironmentIds}
             onSelectionChange={setSelectedEnvironmentIds}
             showUsageStatus={!showingLimits}
@@ -546,9 +556,9 @@ export function UsagePage() {
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
-            ) : selectedEnvironments.length === 0 ? (
+            ) : listedSelection.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {environments.length === 0
+                {listedEnvironments.length === 0
                   ? showingLimits
                     ? gt`Connect an environment to see limits.`
                     : gt`Connect an environment to see usage.`
@@ -558,7 +568,7 @@ export function UsagePage() {
               </p>
             ) : showingLimits ? (
               <>
-                {selectedEnvironments.map((environment) => (
+                {listedSelection.map((environment) => (
                   <PluginPanels
                     key={environment.environmentId}
                     environmentId={environment.environmentId}
