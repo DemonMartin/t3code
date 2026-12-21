@@ -1,5 +1,6 @@
 import { T } from "gt-react";
 import { ArchiveIcon, WrenchIcon } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { Spinner } from "../ui/spinner";
@@ -14,8 +15,23 @@ export function ManagedTranscriptView(props: {
   readonly starting: boolean;
   readonly bottomInset: number;
 }) {
+  // Opens at the newest message, like the live timeline, and follows items read in later pages
+  // unless the reader has scrolled up.
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const count = props.transcript.items.length;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroll container (a DOM node) at the newest item as pages arrive
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && pinned.current && count > 0) element.scrollTop = element.scrollHeight;
+  }, [count]);
   return (
     <div
+      ref={scroller}
+      onScroll={(event) => {
+        const element = event.currentTarget;
+        pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+      }}
       className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both"
       data-managed-transcript="true"
     >

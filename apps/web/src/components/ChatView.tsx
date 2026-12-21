@@ -1579,15 +1579,12 @@ export default function ChatView(props: ChatViewProps) {
     serverThread === null ? null : routeThreadRef,
     serverThread?.updatedAt ?? null,
   );
-  const localDetailUpdatedAt = useThreadUpdatedAt(
-    managedTranscript === null ? null : routeThreadDetailRef,
-  );
   const managedEnvironmentStatus = useAtomValue(managedEnvironmentStatusAtom(environmentId));
   const managedEnvironmentOwners = useAtomValue(managedEnvironmentOwnersAtom);
   const showManagedTranscript = showSavedTranscript({
     transcript: managedTranscript,
     live: !activeEnvironmentUnavailable && threadSyncPhase === null,
-    localUpdatedAt: serverProjection === null ? null : localDetailUpdatedAt,
+    localItems: serverProjection?.turnItems ?? null,
   });
   const activeProjectIsScratch =
     activeProject !== null &&

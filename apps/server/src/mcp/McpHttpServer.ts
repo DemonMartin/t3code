@@ -528,7 +528,7 @@ const layerMcpAuthMiddleware = HttpRouter.middleware<{
 /** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
 /** Without `full`: a snapshot is sent again with every later step of the agent. */
-export const DEFAULT_SNAPSHOT_TEXT_BYTES = 12_000;
+const DEFAULT_SNAPSHOT_TEXT_BYTES = 12_000;
 const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
 // Page text and the ARIA tree both shrink to this before either drops below it.
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;

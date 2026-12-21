@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, PluginPermission, type ScopedThreadRef } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -130,15 +129,24 @@ const noTranscriptAtom = Atom.make(AsyncResult.success<SavedTranscript | null>(n
 
 /**
  * Whether the saved copy stands in for the timeline: until the environment is connected and the
- * thread synced, and only while it is newer than what this device holds itself.
+ * thread synced, and only while it holds something this device's own copy lacks (an item it does
+ * not have, or one it last saw unfinished). The thread's own `updatedAt` is no guide: settling
+ * or renaming moves it without adding items, which hid a newer saved copy behind an older one.
  */
 export function showSavedTranscript(input: {
   readonly transcript: SavedTranscript | null;
   readonly live: boolean;
-  readonly localUpdatedAt: DateTime.Utc | null;
+  /** The items this device holds for the thread, or null when it holds none. */
+  readonly localItems: ReadonlyArray<{ readonly id: string; readonly status: string }> | null;
 }): boolean {
   if (input.live || input.transcript === null || input.transcript.items.length === 0) return false;
-  if (input.localUpdatedAt === null) return true;
-  const local = DateTime.toEpochMillis(input.localUpdatedAt);
-  return input.transcript.items.some((item) => Date.parse(item.updatedAt) > local);
+  if (input.localItems === null || input.localItems.length === 0) return true;
+  const local = new Map(input.localItems.map((item) => [item.id, item.status]));
+  return input.transcript.items.some((item) => {
+    const status = local.get(item.itemId);
+    return status === undefined || (status !== item.status && ONGOING.has(status));
+  });
 }
+
+// Turn item states that can still change (the plugin marks its copy's resume point by the same set).
+const ONGOING = new Set(["idle", "pending", "running", "waiting"]);

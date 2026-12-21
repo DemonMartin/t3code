@@ -1,5 +1,4 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- fork tests written before the rule; they stub app singletons only.
-import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
@@ -20,15 +19,30 @@ const transcript = {
   ],
 };
 
-it("shows the saved copy until live, unless this device's own copy is as new", () => {
-  expect(showSavedTranscript({ transcript, live: false, localUpdatedAt: null })).toBe(true);
-  expect(showSavedTranscript({ transcript, live: true, localUpdatedAt: null })).toBe(false);
-  expect(showSavedTranscript({ transcript: null, live: false, localUpdatedAt: null })).toBe(false);
-  const at = (iso: string) => DateTime.makeUnsafe(iso);
+it("shows the saved copy until live, unless this device already holds every item finished", () => {
+  expect(showSavedTranscript({ transcript, live: false, localItems: null })).toBe(true);
+  expect(showSavedTranscript({ transcript, live: true, localItems: null })).toBe(false);
+  expect(showSavedTranscript({ transcript: null, live: false, localItems: null })).toBe(false);
+  expect(showSavedTranscript({ transcript, live: false, localItems: [] })).toBe(true);
   expect(
-    showSavedTranscript({ transcript, live: false, localUpdatedAt: at("2026-01-01T00:00:05Z") }),
+    showSavedTranscript({
+      transcript,
+      live: false,
+      localItems: [{ id: "other", status: "completed" }],
+    }),
   ).toBe(true);
   expect(
-    showSavedTranscript({ transcript, live: false, localUpdatedAt: at("2026-01-01T00:00:20Z") }),
+    showSavedTranscript({
+      transcript,
+      live: false,
+      localItems: [{ id: "item", status: "completed" }],
+    }),
   ).toBe(false);
+  expect(
+    showSavedTranscript({
+      transcript,
+      live: false,
+      localItems: [{ id: "item", status: "running" }],
+    }),
+  ).toBe(true);
 });
