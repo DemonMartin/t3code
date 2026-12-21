@@ -225,7 +225,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         title:
           managedStatus === "starting"
             ? gt`Starting ${{ provider: label }}`
-            : gt`${{ environment: label }} is offline`,
+            : // Stopped on purpose (idle or by hand), not broken: say how it comes back.
+              gt`Sandbox stopped. Send a message to start it.`,
         ...(managedStatus === "stopped" && managedResumeLabel !== null
           ? {
               actions: (
