@@ -4843,9 +4843,12 @@ export default function ChatView(props: ChatViewProps) {
                                     : undefined
                                 }
                                 environmentUnavailable={
-                                  // A stopped or starting sandbox is not a dead end: sending
-                                  // starts it and the message goes out once it is connected.
-                                  managedEnvironmentStatus !== null
+                                  // A sandbox that is stopped, starting, stopping or only
+                                  // disconnected is not a dead end: sending starts or reconnects
+                                  // it and the message goes out once it is connected.
+                                  managedEnvironmentStatus !== null ||
+                                  (activeThread != null &&
+                                    managedEnvironmentOwners.has(activeThread.environmentId))
                                     ? null
                                     : activeEnvironmentUnavailableState
                                 }

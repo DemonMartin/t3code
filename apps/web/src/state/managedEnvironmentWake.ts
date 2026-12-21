@@ -113,10 +113,35 @@ function untilConnected(environmentId: EnvironmentId): Promise<boolean> {
   });
 }
 
+/** Resolves once the plugin reports the environment past `stopping`. */
+function untilStopped(environmentId: EnvironmentId): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    let stop = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      stop();
+      resolve();
+    };
+    const timeout = setTimeout(finish, WAKE_TIMEOUT_MS);
+    stop = appAtomRegistry.subscribe(
+      managedPluginEnvironmentsAtom,
+      (resources) => {
+        const state = resources.find((resource) => resource.environmentId === environmentId)?.state;
+        if (state !== "stopping") finish();
+      },
+      { immediate: true },
+    );
+    if (done) stop();
+  });
+}
+
 /**
- * Starts a stopped managed environment and waits for its connection. Null when the environment
- * is not one that is stopped or starting, so the caller carries on as for any other machine.
- * Concurrent callers share one start. `reason` goes to the plugin with the resume.
+ * Starts (after any stop in progress), waits for, or reconnects a managed environment, then waits
+ * for its connection. Null when no plugin manages it or it cannot come back (deleted, failed).
+ * Concurrent callers share one attempt. `reason` goes to the plugin with the resume.
  */
 export function wakeManagedEnvironment(
   environmentId: EnvironmentId,
@@ -125,17 +150,25 @@ export function wakeManagedEnvironment(
   const running = inFlight.get(environmentId);
   if (running) return running;
   const resource = readManagedEnvironment(environmentId);
-  const step = managedEnvironmentWakeStep(resource);
-  if (!resource || step === null) return null;
-  const resume = step === "resume" ? resource.resumeCommand : undefined;
+  if (!resource) return null;
+  const reachable =
+    managedEnvironmentWakeStep(resource) !== null ||
+    resource.state === "running" ||
+    resource.state === "stopping";
+  if (!reachable) return null;
   setWaking(environmentId, true);
   const job = (async () => {
-    if (resume) {
+    if (readManagedEnvironment(environmentId)?.state === "stopping")
+      await untilStopped(environmentId);
+    const current = readManagedEnvironment(environmentId);
+    const resume =
+      managedEnvironmentWakeStep(current) === "resume" ? current?.resumeCommand : undefined;
+    if (current && resume) {
       const outcome = await runAtomCommand(
         appAtomRegistry,
         serverEnvironment.executePluginCommand,
         {
-          environmentId: resource.owner.environmentId,
+          environmentId: current.owner.environmentId,
           input: { ...resume, input: { ...resume.input, reason } },
         },
         { label: "managed-environment:resume", reportFailure: false },
